@@ -6,6 +6,9 @@ name: scanner
 on:
   workflow_dispatch: {}
 
+permissions:
+  actions: write        # lets a run start the next one when it reaches its time limit
+
 concurrency:
   group: scanner
   cancel-in-progress: false
@@ -26,6 +29,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           FEED: yahoo
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SITE_URL: ${{ secrets.SITE_URL }}
           WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
           MAX_RUN_MINUTES: "330"

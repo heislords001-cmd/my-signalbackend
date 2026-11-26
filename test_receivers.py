@@ -33,10 +33,11 @@ class Fake:
 import unittest.mock as m
 db = worker.Db("https://x.supabase.co", "k")
 resp = type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: []})()
-with m.patch("worker.requests.get", return_value=resp):
+admin = type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: [{"id": "A"}]})()
+with m.patch("worker.requests.get", side_effect=[admin, resp]):
     assert db.any_receivers() is False
-resp2 = type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: [{"user_id": "x"}]})()
-with m.patch("worker.requests.get", return_value=resp2):
+resp2 = type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: [{"user_id": "A"}]})()
+with m.patch("worker.requests.get", side_effect=[admin, resp2]):
     assert db.any_receivers() is True
 print("ok the database check finds receivers by their switch")
 print("\nreceiver checks passed")

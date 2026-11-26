@@ -41,8 +41,14 @@ class Db:
         requests.patch(f"{self.url}/{table}?{query}", headers=self.h, json=body, timeout=20).raise_for_status()
 
     def any_receivers(self) -> bool:
-        """True while at least one member has their signals switched on."""
-        r = requests.get(f"{self.url}/user_settings?data->>signals_on=eq.true&select=user_id&limit=1", headers=self.h, timeout=20)
+        """The scanner runs while the ADMIN has signals switched on. Only the admin starts and stops it."""
+        admins = requests.get(f"{self.url}/profiles?role=eq.admin&select=id", headers=self.h, timeout=20)
+        admins.raise_for_status()
+        ids = [a["id"] for a in admins.json()]
+        if not ids:
+            return False
+        r = requests.get(f"{self.url}/user_settings?user_id=in.({','.join(ids)})&data->>signals_on=eq.true&select=user_id&limit=1",
+                         headers=self.h, timeout=20)
         r.raise_for_status()
         return bool(r.json())
 
@@ -272,8 +278,32 @@ def main() -> None:
         if hasattr(store, "release_lease"):
             store.release_lease()
     log.info("Scanner stopped: %s", reason)
+    if should_chain(reason, store.any_receivers() if hasattr(store, "any_receivers") else False, market_open(datetime.now(timezone.utc))):
+        chain_next_run()
 
 
 if __name__ == "__main__":
     main()
 
+
+def should_chain(reason: str, admin_receiving: bool, market_open_now: bool) -> bool:
+    """Start the next run only when this one ended on its time limit, the admin is still on, and forex is open."""
+    return reason == "time limit" and admin_receiving and market_open_now
+
+
+def chain_next_run() -> None:
+    """Ask GitHub to start the next scanner run. Uses the built-in token, which may start this workflow again."""
+    import os
+    import requests
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    token = os.environ.get("GITHUB_TOKEN")
+    if not repo or not token:
+        log.warning("next scanner run NOT requested: GITHUB_REPOSITORY or GITHUB_TOKEN is missing")
+        return
+    try:
+        r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/scanner.yml/dispatches",
+                          headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+                          json={"ref": "main"}, timeout=30)
+        log.info("next scanner run requested: GitHub answered %s", r.status_code)
+    except requests.RequestException as e:
+        log.warning("next scanner run not requested: %s", e)
