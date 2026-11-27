@@ -278,8 +278,11 @@ def main() -> None:
         if hasattr(store, "release_lease"):
             store.release_lease()
     log.info("Scanner stopped: %s", reason)
-    if should_chain(reason, store.any_receivers() if hasattr(store, "any_receivers") else False, market_open(datetime.now(timezone.utc))):
-        chain_next_run()
+    try:
+        if should_chain(reason, store.any_receivers() if hasattr(store, "any_receivers") else False, market_open(datetime.now(timezone.utc))):
+            chain_next_run()
+    except Exception as e:  # never let the hand-over fail the run: log it and finish cleanly
+        log.warning("could not decide on the next run: %s", e)
 
 
 if __name__ == "__main__":
