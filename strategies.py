@@ -130,5 +130,34 @@ def fvg_retrace(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
     return _pack(df, a, pd.Series(buy, index=df.index), pd.Series(sell, index=df.index),
                  pd.Series(sl_b, index=df.index), pd.Series(sl_s, index=df.index))
 
-SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace}
-NAMES = {"trend_pullback": "Trend pullback", "structure_retest": "Structure retest", "ema_cross_scalp": "EMA cross scalp", "fvg_retrace": "Fair value gap"}
+def confluence(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
+    """Two or more of the four strategies fire on the same side within three candles.
+    The stop comes from the most recent of them. Tested like every other strategy: it only trades if it passes the test."""
+    base = {k: f(df, trend) for k, f in SIGNAL_FUNCS.items() if k != "confluence"}
+    n = len(df)
+    pos = {ts: i for i, ts in enumerate(df.index)}
+    buy_by = [set() for _ in range(n)]
+    sell_by = [set() for _ in range(n)]
+    slb = np.full(n, np.nan); sls = np.full(n, np.nan)
+    last_b = [-1] * n; last_s = [-1] * n
+    for name, out in base.items():
+        for ts, row in out.iterrows():
+            i = pos.get(ts)
+            if i is None:
+                continue
+            for j in range(i, min(n, i + 3)):          # counts on its own candle and the next two
+                if row["side"] == 1:
+                    buy_by[j].add(name)
+                    if i > last_b[j]: last_b[j] = i; slb[j] = row["sl"]
+                elif row["side"] == -1:
+                    sell_by[j].add(name)
+                    if i > last_s[j]: last_s[j] = i; sls[j] = row["sl"]
+    buy = np.array([len(x) >= 2 for x in buy_by])
+    sell = np.array([len(x) >= 2 for x in sell_by])
+    a = atr(df)
+    return _pack(df, a, pd.Series(buy, index=df.index), pd.Series(sell, index=df.index),
+                 pd.Series(slb, index=df.index), pd.Series(sls, index=df.index))
+
+
+SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace, "confluence": confluence}
+NAMES = {"trend_pullback": "Trend pullback", "structure_retest": "Structure retest", "ema_cross_scalp": "EMA cross scalp", "fvg_retrace": "Fair value gap", "confluence": "Confluence (2+ agree)"}
