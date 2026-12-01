@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 import backtest
+backtest.MIN_MONTHS = 1   # these gate tests use one-month samples; the production rule (3 months) is checked below
 import strategies as S
 
 
@@ -131,3 +132,10 @@ if __name__ == "__main__":
             fn()
             print("ok", n)
     print("all strategy tests passed")
+
+# production rule: a clean sample inside ONE month is refused (approval needs profit across at least 3 months)
+backtest.MIN_MONTHS = 3
+df1, sg1 = rigged(True)
+assert not backtest.rate(sg1, df1, 48, min_test=3)["ok"]
+backtest.MIN_MONTHS = 1
+print("ok a one-month sample is refused under the 3-month rule")

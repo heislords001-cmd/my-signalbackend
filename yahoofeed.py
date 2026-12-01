@@ -10,7 +10,7 @@ import yfinance as yf
 # timeframe -> (Yahoo interval, how far back Yahoo allows, minutes per candle). H4 is built from H1.
 SRC = {"M5": ("5m", "60d", 5), "M15": ("15m", "60d", 15), "H1": ("1h", "730d", 60), "D1": ("1d", "10y", 1440)}
 TICKERS = {"EURUSD": ["EURUSD=X"], "USDCHF": ["CHF=X"], "USDCAD": ["CAD=X"], "USDJPY": ["JPY=X"],
-           "AUDUSD": ["AUDUSD=X"], "XAUUSD": ["XAUUSD=X", "GC=F"]}
+           "AUDUSD": ["AUDUSD=X"], "GBPUSD": ["GBPUSD=X"], "NZDUSD": ["NZDUSD=X"], "XAUUSD": ["XAUUSD=X", "GC=F"]}
 
 
 class YahooFeed:
