@@ -159,5 +159,20 @@ def confluence(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
                  pd.Series(slb, index=df.index), pd.Series(sls, index=df.index))
 
 
-SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace, "confluence": confluence}
-NAMES = {"trend_pullback": "Trend pullback", "structure_retest": "Structure retest", "ema_cross_scalp": "EMA cross scalp", "fvg_retrace": "Fair value gap", "confluence": "Confluence (2+ agree)"}
+def momentum_breakout(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
+    """Enters on the breakout candle itself: a strong candle that closes beyond the last 20 candles' high (buy) or low (sell),
+    in the trend's direction. No waiting for a pullback. Stop just beyond the breakout candle. Only uses closed candles."""
+    a = atr(df)
+    hi20 = df["high"].shift(1).rolling(20).max()
+    lo20 = df["low"].shift(1).rolling(20).min()
+    body = (df["close"] - df["open"]).abs()
+    strong = body >= 0.6 * a
+    buy = ((trend == 1) & (df["close"] > hi20) & (df["close"] > df["open"]) & strong).fillna(False)
+    sell = ((trend == -1) & (df["close"] < lo20) & (df["close"] < df["open"]) & strong).fillna(False)
+    sl_b = df["low"] - 0.25 * a
+    sl_s = df["high"] + 0.25 * a
+    return _pack(df, a, buy, sell, sl_b, sl_s)
+
+
+SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace, "confluence": confluence, "momentum_breakout": momentum_breakout}
+NAMES = {"trend_pullback": "Trend pullback", "structure_retest": "Structure retest", "ema_cross_scalp": "EMA cross scalp", "fvg_retrace": "Fair value gap", "confluence": "Confluence (2+ agree)", "momentum_breakout": "Momentum breakout (no pullback)"}
