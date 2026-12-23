@@ -249,7 +249,7 @@ def main() -> None:
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
     store = Db(url, key) if url and key else LocalStore()
     local = isinstance(store, LocalStore)
-    unapproved = (os.getenv("SEND_UNAPPROVED") or "yes").lower() == "yes"   # testing month: also send untested signals, clearly marked (only you can see them on the site)
+    unapproved = (os.getenv("SEND_UNAPPROVED") or "no").lower() == "yes"   # quality gate: only tested strategies send signals unless SEND_UNAPPROVED=yes is set on purpose
     sc = Scanner(make_feed())
     log.info("Scanner started in %s mode.", "LOCAL (files and Telegram)" if local else "ONLINE (Supabase)")
     if telegram("FX Desk scanner started."):

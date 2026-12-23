@@ -56,7 +56,7 @@ class Rules:
     max_spread_atr: float = 0.2    # skip entries when spread is wider than this share of ATR
     blackouts: list = field(default_factory=list)  # ["2026-10-14T12:25/2026-10-14T13:05", ...] UTC news windows
     # --- small account mode: every trade has a stop, and total open risk is capped by a budget ---
-    small_account: bool = False
+    small_account: bool = True   # default only: a stored user setting still wins
     risk_budget_pct: float = 15.0   # max total loss (% of equity) if every open stop is hit
     hard_stop_atr: float = 2.0      # emergency stop on every scalp in small mode
     margin_use_max_pct: float = 40.0
