@@ -99,9 +99,12 @@ def test_summary_explains_a_quiet_feed():
     for k in s.ratings:
         s.ratings[k]["ok"] = False
     m = s.summary()
-    assert m["approved"] == 0 and m["combos"] == len(s.ratings) and "No strategy has passed" in m["note"]
-    next(iter(s.ratings.values()))["ok"] = True
-    assert s.summary()["approved"] == 1 and "passed the test" in s.summary()["note"]
+    assert m["approved"] == 0 and m["combos"] == len(s.ratings) and "probation" in m["note"]
+    k = next(iter(s.ratings))
+    s.ratings[k]["ok"] = True
+    assert s.summary()["approved"] == 0 and s.summary()["probation"] == 1   # one pass is probation, not approval
+    s.gate.state[f"{k[0]}|{k[1]}|{k[2]}"] = {"streak": 2, "suspended": False}
+    assert s.summary()["approved"] == 1 and "cleared probation" in s.summary()["note"]
     sent = {}
     db = worker.Db("https://x.supabase.co", "k")
     db._patch = lambda table, q, body: sent.update(table=table, body=body)

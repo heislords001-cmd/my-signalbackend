@@ -25,6 +25,26 @@ class LocalStore:
     def error(self, msg: str) -> None:
         print("Problem:", msg)
 
+    def load_gate_state(self) -> dict:
+        p = os.path.join(self.dir, "gate_state.json")
+        return json.load(open(p)) if os.path.exists(p) else {}
+
+    def save_gate_state(self, state: dict) -> None:
+        json.dump(state, open(os.path.join(self.dir, "gate_state.json"), "w"), indent=1)
+
+    def news_events(self, now) -> list[dict]:
+        return []      # local mode has no calendar sync, so the news filter is idle
+
+    def approved_context(self, now) -> dict:
+        rows = self._all()
+        day = now.strftime("%Y-%m-%d")
+        return {"open_approved": [r for r in rows if r.get("approved") and not r.get("outcome")],
+                "approved_today": sum(1 for r in rows if r.get("approved") and str(r.get("created_at", "")).startswith(day)),
+                "recent": rows[-200:], "news_events": []}
+
+    def live_closed(self) -> list[dict]:
+        return [r for r in self._all() if r.get("approved") and r.get("outcome") and r.get("result_r") is not None]
+
     def settings(self) -> dict:
         p = os.path.join(self.dir, "settings.json")
         return json.load(open(p)) if os.path.exists(p) else {}
@@ -62,7 +82,8 @@ class LocalStore:
         return True
 
     def open_signals(self, since_iso: str) -> list[dict]:
-        return [r for r in self._all() if r.get("outcome") is None and r["created_at"] >= since_iso]
+        # approved rows always tracked to outcome; since only bounds unapproved history
+        return [r for r in self._all() if r.get("outcome") is None and (r.get("approved") or r["created_at"] >= since_iso)]
 
     def update_signal(self, id: int, fields: dict) -> None:
         rows = self._all()

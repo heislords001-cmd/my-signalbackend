@@ -65,6 +65,19 @@ class Rules:
     adapt_min_trades: int = 8
 
 
+# --- signal quality gate (phase 1): probation, suspension, portfolio caps, session and news filters ---
+PROBATION_PASSES = 2                 # consecutive daily rating passes before a combo publishes as approved
+SUSPEND_TRADES = 10                  # live closed approved signals in the rolling suspension window
+SUSPEND_PF = 0.8                     # suspend below this live profit factor
+SUSPEND_NET_R = -5.0                 # or below this live net R over the window
+MAX_APPROVED_PER_DAY = 3             # approved signals per UTC day, all pairs
+MAX_OPEN_PER_PAIR = 1                # open approved signals per pair
+MAX_OPEN_USD_SAME_DIRECTION = 2      # open approved signals leaning the same way on USD (gold counts)
+SIGNAL_SESSION_START_UTC = 7         # approved signals publish 07:00-17:00 UTC only (liquid hours)
+SIGNAL_SESSION_END_UTC = 17
+NEWS_BEFORE_MIN = 30                 # no new signal this long before high-impact news for its currencies
+NEWS_AFTER_MIN = 15                  # or this long after it
+
 PRESETS = {
     "small": {"small_account": True, "scalp_target": 2, "runner_max": 1, "max_lot_per_trade": 0.01,
               "max_total_lots": 0.05, "risk_budget_pct": 15.0, "hard_stop_atr": 2.0, "margin_use_max_pct": 40.0,

@@ -43,17 +43,18 @@ def test_rate_then_scan_then_dedupe():
     assert {x["strategy"] for x in rows} == set(S.SIGNAL_FUNCS) and all({"symbol", "timeframe", "enabled", "pf", "win_rate", "trades"} <= set(x) for x in rows)
     for k in s.ratings:
         s.ratings[k]["ok"] = True                       # approve everything for this plumbing test
+        s.gate.state[f"{k[0]}|{k[1]}|{k[2]}"] = {"streak": 2, "suspended": False}   # probation cleared
     sg = S.trend_pullback(BASE, S.htf_trend(to_h1(BASE), BASE.index, 60, 5))
-    t = [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5][0]      # a weekday candle that has a signal
+    t = [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5 and 7 <= x.hour < 16][0]   # weekday, inside signal session
     s.feed.end = t + pd.Timedelta(minutes=4)            # that candle has just closed
     at = (t + pd.Timedelta(minutes=5, seconds=2)).to_pydatetime()
-    out = [x for x in s.scan(at, r) if x["strategy"] == "trend_pullback"]
-    assert len(out) == 1, out
+    out = s.scan(at, r)
+    assert len(out) == 1 and out[0]["approved"], out   # dedupe: same move publishes once, highest rated
     x = out[0]
     assert x["timeframe"] == "M5" and x["htf"] == "H1" and x["symbol"] == "EURUSD"
     assert x["side"] in ("buy", "sell") and x["tp2"] != x["tp1"] and x["max_hold_min"] == 240
     assert pd.Timestamp(x["expires_at"]) == t + pd.Timedelta(minutes=5 + 15)             # valid for 3 more candles
-    assert [y for y in s.scan(at + timedelta(seconds=30), r) if y["strategy"] == "trend_pullback"] == []   # same candle: no duplicate
+    assert s.scan(at + timedelta(seconds=30), r) == []   # same candle: no duplicate
 
 
 def test_weekend_and_unapproved_are_silent():
@@ -74,11 +75,12 @@ def test_outcomes():
     s.feed.end = df.index[-1]
     t = df.index[-100]
     entry = float(df.close.iloc[-100])
-    up = {"id": 1, "symbol": "EURUSD", "timeframe": "M5", "side": "buy", "bar_time": t.isoformat(), "entry": entry, "sl": entry - 1.0, "tp1": entry + 1e-6}
-    dn = {"id": 2, "symbol": "EURUSD", "timeframe": "M5", "side": "buy", "bar_time": t.isoformat(), "entry": entry, "sl": entry - 1e-6, "tp1": entry + 1.0}
+    up = {"id": 1, "symbol": "EURUSD", "timeframe": "M5", "side": "buy", "bar_time": t.isoformat(), "entry": entry, "sl": entry - 0.01, "tp1": entry + 1e-6}
+    dn = {"id": 2, "symbol": "EURUSD", "timeframe": "M5", "side": "buy", "bar_time": t.isoformat(), "entry": entry, "sl": entry - 0.001, "tp1": entry + 1.0}
     pend = {"id": 3, "symbol": "EURUSD", "timeframe": "M5", "side": "buy", "bar_time": df.index[-2].isoformat(), "entry": entry, "sl": entry - 1.0, "tp1": entry + 1.0}
     got = {u["id"]: u for u in s.outcomes([up, dn, pend], df.index[-1].to_pydatetime())}
     assert got[1]["outcome"] == "tp" and got[2]["outcome"] == "sl" and 3 not in got      # id 3 is still open
+    assert got[2]["result_pips"] == -10.0 and got[1]["result_pips"] >= 0               # pips stored beside R
 
 
 def test_market_hours():

@@ -12,6 +12,8 @@ from config import PAIRS, Rules
 from strategies import NAMES, SIGNAL_FUNCS, TF_MIN, TIMEFRAMES, htf_trend
 from strategy import atr as _atr, ema as _ema
 from account_risk import fit_stop, stop_warning
+import signal_gate
+from signal_gate import Gate
 
 TOP_TF = {"M5": "H4", "M15": "D1"}   # the timeframe above the higher one, for the agreement line
 
@@ -45,8 +47,9 @@ def _round(x: float, ref: float) -> float:
 
 
 class Scanner:
-    def __init__(self, feed):
+    def __init__(self, feed, gate: Gate | None = None):
         self.feed = feed
+        self.gate = gate or Gate()
         self.ratings: dict[tuple, dict] = {}
         self.last_bar: dict[tuple, pd.Timestamp] = {}
         self.last_sent: dict[tuple, pd.Timestamp] = {}
@@ -56,14 +59,17 @@ class Scanner:
         """What the site should tell you: how many strategy combinations exist, how many passed, and why it may be quiet."""
         combos = len(self.ratings)
         with_data = sum(1 for x in self.ratings.values() if x["n"] > 0)
-        approved = sum(1 for x in self.ratings.values() if x["ok"])
+        counts = self.gate.counts(self.ratings)
+        approved = counts["approved"]
         if combos == 0 or with_data == 0:
             note = "No price data came back from Yahoo, so nothing could be tested. If this runs on GitHub, Yahoo may be blocking it."
         elif approved == 0:
-            note = "No strategy has passed the test yet, so no approved signals are sent. Untested signals are shown to you only, marked Untested."
+            note = "No strategy has cleared probation yet, so no approved signals are sent. A combination must pass the test on two rating runs in a row first."
         else:
-            note = f"{approved} of {combos} strategy combinations passed the test."
-        return {"approved": approved, "combos": combos, "note": note}
+            note = (f"{approved} of {combos} combinations cleared probation and may publish. "
+                    f"{counts['probation']} on probation, {counts['suspended']} suspended.")
+        return {"approved": approved, "combos": combos, "note": note,
+                "probation": counts["probation"], "suspended": counts["suspended"]}
 
     def load_ratings(self, rows: list[dict]) -> None:
         for x in rows:
@@ -79,7 +85,8 @@ class Scanner:
                 self.last_sent[key] = ts
 
     # ---- daily: which strategies deserve to send signals ---------------------
-    def rate_all(self, r: Rules) -> list[dict]:
+    def rate_all(self, r: Rules, now: datetime | None = None) -> list[dict]:
+        now = now or datetime.utcnow()
         rows = []
         for sym in PAIRS:
             for tf, (htf, _valid, hold) in TIMEFRAMES.items():
@@ -91,6 +98,8 @@ class Scanner:
                     continue
                 for name, fn in SIGNAL_FUNCS.items():
                     res = backtest.rate(fn(df, trend), df, hold) if len(df) > 300 else dict(NOT_ENOUGH_DATA)
+                    self.gate.record_rating(sym, tf, name, bool(res["ok"]), now)
+                    res = {**res, "status": self.gate.status(sym, tf, name, bool(res["ok"]))}
                     self.ratings[(sym, tf, name)] = res
                     rows.append({"symbol": sym, "timeframe": tf, "strategy": name, "enabled": res["ok"], "trades": res["n"],
                                  "win_rate": round(res["win_rate"], 4), "pf": round(res["pf"], 3), "expectancy": round(res["expectancy"], 4),
@@ -126,10 +135,17 @@ class Scanner:
                 log.warning("snapshot %s: %s", sym, ex)
         return rows
 
-    def scan(self, now: datetime, r: Rules, unapproved: bool = False, gate_clock: bool = False) -> list[dict]:
+    def scan(self, now: datetime, r: Rules, unapproved: bool = False, gate_clock: bool = False,
+             context: dict | None = None) -> list[dict]:
+        """context (from worker): open_approved, approved_today, recent, news_events.
+        Approved publishing is session, news, dedupe and cap filtered. Unapproved mode (explicit
+        opt-in only) still shows untested setups, marked approved=False, outside the caps."""
         out: list[dict] = []
+        ctx = context or {}
         if not market_open(now) or not (r.scan_start_utc <= now.hour < r.scan_end_utc):
             return out
+        if not unapproved and not signal_gate.in_session(now):
+            return out                      # approved signals only in liquid hours, 07:00-17:00 UTC
         ts = pd.Timestamp(now).tz_localize("UTC") if pd.Timestamp(now).tzinfo is None else pd.Timestamp(now)
         for sym in PAIRS:
             if sym in r.pairs_off:
@@ -137,7 +153,7 @@ class Scanner:
             for tf, (htf, valid, hold) in TIMEFRAMES.items():
                 if gate_clock and (now.hour * 60 + now.minute) % TF_MIN[tf] >= GATE[tf]:
                     continue                                    # cron mode: skip while no new candle has closed
-                names = [n for n in SIGNAL_FUNCS if unapproved or self.ratings.get((sym, tf, n), {}).get("ok")]
+                names = [n for n in SIGNAL_FUNCS if unapproved or self.gate.publishable(sym, tf, n, bool(self.ratings.get((sym, tf, n), {}).get("ok")))]
                 last = self.last_bar.get((sym, tf))
                 if not names or (last is not None and ts < last + pd.Timedelta(minutes=2 * TF_MIN[tf])):
                     continue                                    # nothing approved, or the next candle has not closed yet
@@ -162,6 +178,12 @@ class Scanner:
                         key = (sym, side, tf, name)
                         if key in self.last_sent and df.index[-1] - self.last_sent[key] < pd.Timedelta(minutes=r.cooldown_bars * TF_MIN[tf]):
                             continue
+                        approved = self.gate.publishable(sym, tf, name, bool(self.ratings.get((sym, tf, name), {}).get("ok")))
+                        if approved:
+                            blocked = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
+                            if blocked:
+                                log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, blocked)
+                                continue
                         self.last_sent[key] = df.index[-1]
                         rt = self.ratings.get((sym, tf, name), NOT_ENOUGH_DATA)
                         e = s.entry
@@ -177,10 +199,27 @@ class Scanner:
                                     "atr": _round(s.atr, e), "bar_time": df.index[-1].isoformat(),
                                     "expires_at": (bar_close + pd.Timedelta(minutes=valid * TF_MIN[tf])).isoformat(),
                                     "max_hold_min": hold * TF_MIN[tf], "win_rate": round(rt["win_rate"], 4),
-                                    "pf": round(rt["pf"], 3), "bt_trades": rt["n"], "approved": bool(rt["ok"])})
+                                    "pf": round(rt["pf"], 3), "bt_trades": rt["n"], "approved": approved, "agree_count": 1})
                 except Exception as ex:
                     log.warning("%s %s: %s", sym, tf, ex)
-        return out
+        if unapproved:
+            return out
+        kept, reasons = signal_gate.dedupe(out, ctx.get("recent") or [], TF_MIN)
+        for reason in reasons:
+            log.info("dedupe: %s", reason)
+        open_approved = list(ctx.get("open_approved") or [])
+        today = int(ctx.get("approved_today") or 0)
+        final = []
+        for cand in sorted(kept, key=lambda x: x.get("pf") or 0, reverse=True):
+            reason = signal_gate.cap_reason(cand, open_approved, today)
+            if reason:
+                log.info("%s %s %s held back: %s", cand["symbol"], cand["timeframe"], cand["strategy"], reason)
+                continue
+            cand.pop("agree_count", None)
+            final.append(cand)
+            open_approved.append(cand)
+            today += 1
+        return final
 
     def _agreement(self, sym, tf, htf, side, df, now, r) -> str:
         """Does each higher timeframe agree with the signal? Reads 'H1 agrees · H4 agrees' or 'D1 conflicts'."""
@@ -214,7 +253,10 @@ class Scanner:
                 res = backtest.resolve(1 if s["side"] == "buy" else -1, s["entry"], s["sl"], s["tp1"],
                                        after["high"].values, after["low"].values, after["close"].values, hold)
                 if res:
-                    updates.append({"id": s["id"], "outcome": res[0], "result_r": round(res[1], 3), "closed_at": now.isoformat()})
+                    pip = 0.01 if s["symbol"].endswith("JPY") else 0.1 if s["symbol"] == "XAUUSD" else 0.0001
+                    pips = res[1] * abs(s["entry"] - s["sl"]) / pip
+                    updates.append({"id": s["id"], "outcome": res[0], "result_r": round(res[1], 3),
+                                    "result_pips": round(pips, 1), "closed_at": now.isoformat()})
             except Exception as ex:
                 log.warning("outcome %s: %s", s.get("id"), ex)
         return updates

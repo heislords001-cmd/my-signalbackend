@@ -17,6 +17,7 @@ from cloud import load_env, rules_from
 from localstore import LocalStore
 from notify import format_signal, telegram
 from scanner_core import Scanner, fresh, market_open
+from signal_gate import Gate
 from yt_rules import maybe_refresh_rules
 from signal_monitor import check_signal_validity, build_alert_message
 from notify_alerts import send_alert
@@ -81,6 +82,35 @@ class Db:
         g = self._get("settings", "id=eq.1&select=data")
         return g[0]["data"] if g else {}
 
+    def load_gate_state(self) -> dict:
+        return (self.settings() or {}).get("signal_gate") or {}
+
+    def save_gate_state(self, state: dict) -> None:
+        data = {**(self.settings() or {}), "signal_gate": state}
+        self._patch("settings", "id=eq.1", {"data": data})
+
+    def news_events(self, now: datetime) -> list[dict]:
+        lo = (now - timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        hi = (now + timedelta(minutes=35)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            return self._get("news_events", f"impact=eq.High&event_time=gte.{lo}&event_time=lte.{hi}&select=currency,impact,event_time,title")
+        except Exception as e:
+            log.warning("news calendar not readable, news filter idle this cycle: %s", e)
+            return []
+
+    def approved_context(self, now: datetime) -> dict:
+        day = now.strftime("%Y-%m-%dT00:00:00Z")
+        open_rows = self._get("signals", "approved=is.true&outcome=is.null&select=symbol,side&limit=100")
+        today_rows = self._get("signals", f"approved=is.true&created_at=gte.{day}&select=id&limit=100")
+        recent = self._get("signals", f"created_at=gte.{(now - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+                                      "&select=symbol,side,timeframe,strategy,bar_time&limit=200")
+        return {"open_approved": open_rows, "approved_today": len(today_rows), "recent": recent,
+                "news_events": self.news_events(now)}
+
+    def live_closed(self) -> list[dict]:
+        return self._get("signals", "approved=is.true&outcome=not.is.null&result_r=not.is.null"
+                                    "&select=symbol,timeframe,strategy,result_r,closed_at&order=closed_at.asc&limit=1000")
+
     def load_stats(self) -> list[dict]:
         return self._get("strategy_stats", "select=*")
 
@@ -100,7 +130,8 @@ class Db:
         requests.post(f"{self.url}/strategy_stats?on_conflict=symbol,timeframe,strategy", headers=h, json=rows, timeout=30).raise_for_status()
 
     def save_summary(self, summary: dict) -> None:
-        self._patch("scanner_state", "id=eq.1", {**summary, "last_error": None})
+        known = {k: summary[k] for k in ("approved", "combos", "note") if k in summary}
+        self._patch("scanner_state", "id=eq.1", {**known, "last_error": None})
 
     # columns added by later migrations. If one is missing from the database, the signal is still saved without it.
     OPTIONAL_SIGNAL_COLUMNS = {"agreement", "risk_warning", "ai_note", "max_hold_min", "approved", "win_rate", "pf", "bt_trades", "expires_at", "htf", "source"}
@@ -123,10 +154,26 @@ class Db:
         return False
 
     def open_signals(self, since_iso: str) -> list[dict]:
-        return self._get("signals", f"outcome=is.null&tp1=not.is.null&created_at=gte.{since_iso}&select=id,symbol,timeframe,side,bar_time,entry,sl,tp1&limit=200")
+        # Every open signal is tracked to TP1/SL/expiry: page through all of them, oldest first.
+        # since_iso only bounds how far back unapproved history is chased; approved rows are always included.
+        rows, offset = [], 0
+        while True:
+            page = self._get("signals", "outcome=is.null&tp1=not.is.null"
+                                        f"&or=(approved.is.true,created_at.gte.{since_iso})"
+                                        f"&select=id,symbol,timeframe,side,bar_time,entry,sl,tp1&order=created_at.asc&limit=500&offset={offset}")
+            rows += page
+            if len(page) < 500:
+                return rows
+            offset += 500
 
     def update_signal(self, id: int, fields: dict) -> None:
-        self._patch("signals", f"id=eq.{id}", fields)
+        try:
+            self._patch("signals", f"id=eq.{id}", fields)
+        except Exception:
+            if "result_pips" not in fields:
+                raise
+            log.warning("signals table has no result_pips column yet: saving outcome without pips")
+            self._patch("signals", f"id=eq.{id}", {k: v for k, v in fields.items() if k != "result_pips"})
 
 
 def make_feed():
@@ -152,14 +199,22 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
     if not store.running():
         return 15
     r = rules_from(store.settings())
+    if not state.get("gate_loaded") and hasattr(store, "load_gate_state"):
+        try:
+            sc.gate = Gate(store.load_gate_state())
+        except Exception as e:
+            log.warning("gate state not loaded, probation starts fresh: %s", e)
+        state["gate_loaded"] = True
     if once and not sc.ratings:
         saved = store.load_stats()
         if fresh(saved):
             sc.load_ratings(saved)
     if not sc.ratings or (not once and time.time() - state.get("rated", 0.0) > 86400):      # re-test every strategy about once a day
         log.info("Testing every pair, timeframe and strategy. This takes a few minutes...")
-        rows = sc.rate_all(r)
+        rows = sc.rate_all(r, now)
         store.save_stats(rows)
+        if hasattr(store, "save_gate_state"):
+            store.save_gate_state(sc.gate.to_json())
         state["rated"] = time.time()
         log.info("Approved %d of %d combinations.", sum(x["enabled"] for x in rows), len(rows))
         if isinstance(store, LocalStore):
@@ -197,7 +252,13 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
     since = (now - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if once:
         sc.seed_cooldown(store.recent_signals(since))
-    for s in sc.scan(now, r, unapproved, gate_clock=once):
+    context = {}
+    if not unapproved and hasattr(store, "approved_context"):
+        try:
+            context = store.approved_context(now)
+        except Exception as e:
+            log.warning("approved context not loaded, caps use this scan only: %s", e)
+    for s in sc.scan(now, r, unapproved, gate_clock=once, context=context):
         if store.new_signal(s):
             msg = format_signal(s)
             log.info("New signal:\n%s", msg)
@@ -205,6 +266,24 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
     if not once or now.minute % 5 == 0:
         for u in sc.outcomes(store.open_signals(since), now):
             store.update_signal(u["id"], {k: v for k, v in u.items() if k != "id"})
+        # live suspension: rolling last 10 closed approved results per combination
+        if hasattr(store, "live_closed"):
+            try:
+                by_combo: dict[tuple, list[float]] = {}
+                for row in store.live_closed():
+                    by_combo.setdefault((row["symbol"], row["timeframe"], row["strategy"]), []).append(float(row["result_r"]))
+                changed = False
+                for (sym, tf, name), rs in by_combo.items():
+                    before = sc.gate.state.get(f"{sym}|{tf}|{name}", {}).get("suspended")
+                    e = sc.gate.record_live(sym, tf, name, rs, now, total=len(rs))
+                    if e["suspended"] and not before:
+                        log.warning("%s %s %s suspended: live PF %s, net %sR over %d closed approved signals",
+                                    sym, tf, name, e["live_pf"], e["live_net_r"], e["live_n"])
+                        changed = True
+                if changed and hasattr(store, "save_gate_state"):
+                    store.save_gate_state(sc.gate.to_json())
+            except Exception as e:
+                log.warning("live suspension check failed: %s", e)
     return r.scan_every_sec
 
 

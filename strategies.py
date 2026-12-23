@@ -73,8 +73,8 @@ def structure_retest(df: pd.DataFrame, trend: pd.Series, k: int = 3, window: int
     sh, sw = swing(h, True).shift(), swing(l, False).shift()          # levels known BEFORE this candle
     up, dn = (c > sh) & (c.shift() <= sh), (c < sw) & (c.shift() >= sw)
     up_lvl, dn_lvl = sh.where(up).ffill(), sw.where(dn).ffill()
-    buy = (since(up) >= 2) & (since(up) <= window) & (l <= up_lvl + 0.3 * a) & (c > up_lvl) & (c > o) & (trend >= 0)
-    sell = (since(dn) >= 2) & (since(dn) <= window) & (h >= dn_lvl - 0.3 * a) & (c < dn_lvl) & (c < o) & (trend <= 0)
+    buy = (since(up) >= 2) & (since(up) <= window) & (l <= up_lvl + 0.3 * a) & (c > up_lvl) & (c > o) & (trend == 1)
+    sell = (since(dn) >= 2) & (since(dn) <= window) & (h >= dn_lvl - 0.3 * a) & (c < dn_lvl) & (c < o) & (trend == -1)
     return _pack(df, a, buy, sell, np.minimum(l, l.shift()) - 0.2 * a, np.maximum(h, h.shift()) + 0.2 * a)
 
 
@@ -86,12 +86,13 @@ def ema_cross_scalp(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
     """
     o, h, l, c = df["open"], df["high"], df["low"], df["close"]
     fast, slow, a = ema(c, 9), ema(c, 21), atr(df)
+    strong = adx(df) > 18          # entry-timeframe trend strength, as the docstring always claimed
     # cross: fast crosses above slow (buy) or below (sell)
     cross_up   = (fast > slow) & (fast.shift() <= slow.shift())
     cross_down = (fast < slow) & (fast.shift() >= slow.shift())
-    # trend agreement: HTF must agree (or be neutral for the cross direction)
-    buy  = cross_up   & (trend >= 0) & (c > o)   # bullish candle on the cross
-    sell = cross_down & (trend <= 0) & (c < o)   # bearish candle on the cross
+    # trend agreement: HTF must agree, neutral is not enough for an approved signal
+    buy  = cross_up   & (trend == 1) & strong & (c > o)   # bullish candle on the cross
+    sell = cross_down & (trend == -1) & strong & (c < o)   # bearish candle on the cross
     # stop: 1 ATR on the other side of the slow EMA
     sl_buy  = slow - 0.5 * a
     sl_sell = slow + 0.5 * a
@@ -174,5 +175,6 @@ def momentum_breakout(df: pd.DataFrame, trend: pd.Series) -> pd.DataFrame:
     return _pack(df, a, buy, sell, sl_b, sl_s)
 
 
-SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace, "confluence": confluence, "momentum_breakout": momentum_breakout}
+# confluence is not publishable on its own: it only boosts the agreement score of a base signal (signal_gate.dedupe)
+SIGNAL_FUNCS = {"trend_pullback": trend_pullback, "structure_retest": structure_retest, "ema_cross_scalp": ema_cross_scalp, "fvg_retrace": fvg_retrace, "momentum_breakout": momentum_breakout}
 NAMES = {"trend_pullback": "Trend pullback", "structure_retest": "Structure retest", "ema_cross_scalp": "EMA cross scalp", "fvg_retrace": "Fair value gap", "confluence": "Confluence (2+ agree)", "momentum_breakout": "Momentum breakout (no pullback)"}
