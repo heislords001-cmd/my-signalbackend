@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from config import (MAX_APPROVED_PER_DAY, MAX_OPEN_PER_PAIR, MAX_OPEN_USD_SAME_DIRECTION,
+                    MAX_WATCH_OPEN_PER_PAIR, MAX_WATCH_OPEN_USD_SAME_DIRECTION, MAX_WATCH_PER_DAY,
                     NEWS_AFTER_MIN, NEWS_BEFORE_MIN, PROBATION_PASSES, SIGNAL_SESSION_END_UTC,
                     SIGNAL_SESSION_START_UTC, SUSPEND_NET_R, SUSPEND_PF, SUSPEND_TRADES)
 
@@ -142,22 +143,36 @@ class Gate:
         return out
 
 
+def _cap_reason(candidate: dict, open_signals: list[dict], today: int, lane: str,
+                max_per_day: int, max_open_per_pair: int, max_usd_same: int) -> str | None:
+    if today >= max_per_day:
+        return f"daily cap reached ({max_per_day} {lane} signals per UTC day)"
+    same_pair = [s for s in open_signals if s["symbol"] == candidate["symbol"]]
+    if any(s["side"] != candidate["side"] for s in same_pair):
+        return f"opposite {lane} signal already open on {candidate['symbol']}"
+    if len(same_pair) >= max_open_per_pair:
+        return f"a {lane} signal is already open on {candidate['symbol']}"
+    direction = usd_direction(candidate["symbol"], candidate["side"])
+    if direction:
+        same_usd = [s for s in open_signals if usd_direction(s["symbol"], s["side"]) == direction]
+        if len(same_usd) >= max_usd_same:
+            return f"{max_usd_same} open {lane} signals already lean the same way on USD"
+    return None
+
+
 def cap_reason(candidate: dict, open_approved: list[dict], approved_today: int) -> str | None:
     """Why an approved candidate must not publish under the portfolio caps, or None if it may.
     open_approved includes signals already accepted earlier in the same scan."""
-    if approved_today >= MAX_APPROVED_PER_DAY:
-        return f"daily cap reached ({MAX_APPROVED_PER_DAY} approved signals per UTC day)"
-    same_pair = [s for s in open_approved if s["symbol"] == candidate["symbol"]]
-    if any(s["side"] != candidate["side"] for s in same_pair):
-        return f"opposite approved signal already open on {candidate['symbol']}"
-    if len(same_pair) >= MAX_OPEN_PER_PAIR:
-        return f"an approved signal is already open on {candidate['symbol']}"
-    direction = usd_direction(candidate["symbol"], candidate["side"])
-    if direction:
-        same_usd = [s for s in open_approved if usd_direction(s["symbol"], s["side"]) == direction]
-        if len(same_usd) >= MAX_OPEN_USD_SAME_DIRECTION:
-            return f"{MAX_OPEN_USD_SAME_DIRECTION} open approved signals already lean the same way on USD"
-    return None
+    return _cap_reason(candidate, open_approved, approved_today, "approved",
+                       MAX_APPROVED_PER_DAY, MAX_OPEN_PER_PAIR, MAX_OPEN_USD_SAME_DIRECTION)
+
+
+def watch_cap_reason(candidate: dict, open_watch: list[dict], watch_today: int) -> str | None:
+    """Watch-lane caps, counted separately from approved: watch never uses approved slots.
+    open_watch includes watch signals already accepted earlier in the same scan."""
+    return _cap_reason(candidate, open_watch, watch_today, "watch",
+                       MAX_WATCH_PER_DAY, MAX_WATCH_OPEN_PER_PAIR,
+                       MAX_WATCH_OPEN_USD_SAME_DIRECTION)
 
 
 def dedupe(candidates: list[dict], recent: list[dict], tf_minutes: dict) -> tuple[list[dict], list[str]]:

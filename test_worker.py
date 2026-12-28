@@ -78,14 +78,14 @@ def test_full_cycle_local():
     scanner = scan_setup()
     store = LocalStore(tempfile.mkdtemp())
     sg = S.trend_pullback(BASE, S.htf_trend(to_h1(BASE), BASE.index, 60, 5))
-    t = [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5][0]
+    t = [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5 and 7 <= x.hour < 16][0]   # inside signal session
     scanner.feed.end = t + pd.Timedelta(minutes=4)
     now = (t + pd.Timedelta(minutes=5, seconds=2)).to_pydatetime()
     state: dict = {}
     wait = worker.cycle(store, scanner, now, True, state)
     assert wait == Rules().scan_every_sec and state["rated"] > 0
     saved = [json.loads(x) for x in open(store.jsonl)]
-    assert any(r["strategy"] == "trend_pullback" and r["bar_time"] == t.isoformat() for r in saved)
+    assert any(r["bar_time"] == t.isoformat() for r in saved)   # dedupe: one winner for the move
     assert all("approved" in r and r["outcome"] is None for r in saved)
     n = len(saved)
     worker.cycle(store, scanner, now + timedelta(seconds=30), True, state)

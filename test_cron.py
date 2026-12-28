@@ -17,7 +17,7 @@ from test_strategies import to_h1
 
 def a_signal_candle():
     sg = S.trend_pullback(BASE, S.htf_trend(to_h1(BASE), BASE.index, 60, 5))
-    return [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5][0]
+    return [x for x in sg.index[len(sg) // 3:] if x.weekday() < 5 and 7 <= x.hour < 16][0]   # inside signal session
 
 
 def test_new_process_each_minute():
@@ -29,7 +29,7 @@ def test_new_process_each_minute():
     worker.cycle(store, first, now, True, {}, once=True)                      # run 1: nothing saved yet, so it tests everything
     assert store.load_stats() and sc.fresh(store.load_stats())
     sent = open(store.jsonl).read().splitlines()
-    assert any('"trend_pullback"' in x for x in sent)
+    assert sent   # watch lane dedupes the move to one winner, whichever strategy rates highest
 
     second = sc.Scanner(first.feed)                                           # run 2: a brand-new process
     def boom(r):
@@ -58,7 +58,7 @@ def test_slow_timeframes_only_look_after_a_candle_closes():
     s.rate_all(Rules())
     for k in s.ratings:
         s.ratings[k]["ok"] = True
-    t = [x.floor("15min") for x in BASE.index[5000:5100] if x.weekday() < 5][0]
+    t = [x.floor("15min") for x in BASE.index[5000:5100] if x.weekday() < 5 and 7 <= x.hour < 16][0]
     s.feed.end = t + pd.Timedelta(minutes=14)
     calls = count_calls(s)
     s.scan((t + pd.Timedelta(minutes=12)).to_pydatetime(), Rules(), True, gate_clock=True)     # 12 minutes into the candle: quiet

@@ -108,9 +108,12 @@ class Db:
         day = now.strftime("%Y-%m-%dT00:00:00Z")
         open_rows = self._get("signals", "approved=is.true&outcome=is.null&select=symbol,side&limit=100")
         today_rows = self._get("signals", f"approved=is.true&created_at=gte.{day}&select=id&limit=100")
+        open_watch = self._get("signals", "approved=is.false&outcome=is.null&select=symbol,side&limit=100")
+        watch_today = self._get("signals", f"approved=is.false&created_at=gte.{day}&select=id&limit=100")
         recent = self._get("signals", f"created_at=gte.{(now - timedelta(hours=3)).strftime('%Y-%m-%dT%H:%M:%SZ')}"
-                                      "&select=symbol,side,timeframe,strategy,bar_time&limit=200")
-        return {"open_approved": open_rows, "approved_today": len(today_rows), "recent": recent,
+                                      "&select=symbol,side,timeframe,strategy,bar_time,approved&limit=200")
+        return {"open_approved": open_rows, "approved_today": len(today_rows),
+                "open_watch": open_watch, "watch_today": len(watch_today), "recent": recent,
                 "news_events": self.news_events(now)}
 
     def live_closed(self) -> list[dict]:
@@ -198,9 +201,10 @@ def print_table(rows: list[dict]) -> None:
     print()
 
 
-def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once: bool = False) -> int:
+def cycle(store, sc: Scanner, now: datetime, watch: bool = True, state: dict | None = None, once: bool = False) -> int:
     """One pass: test strategies if due, look for new signals, track how old ones ended. Returns seconds to wait.
     once=True is for cron hosts: every run is a fresh start, so it reuses the saved results instead of re-testing."""
+    state = state if state is not None else {}
     store.beat(now)
     if not store.running():
         return 15
@@ -275,16 +279,17 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
             log.warning("cooldown not seeded: %s", e)
         state["cooldown_seeded"] = True
     context = {}
-    if not unapproved and hasattr(store, "approved_context"):
+    if hasattr(store, "approved_context"):
         try:
             context = store.approved_context(now)
         except Exception as e:
-            log.warning("approved context not loaded, caps use this scan only: %s", e)
-    for s in sc.scan(now, r, unapproved, gate_clock=once, context=context):
+            log.warning("signal context not loaded, caps use this scan only: %s", e)
+    for s in sc.scan(now, r, watch, gate_clock=once, context=context):
         if store.new_signal(s):
             msg = format_signal(s)
             log.info("New signal:\n%s", msg)
-            telegram(msg)
+            if s.get("approved") is not False:
+                telegram(msg)      # watch lane is site-only: no Telegram flood for untested setups
     if not once or now.minute % 5 == 0:
         for u in sc.outcomes(store.open_signals(since), now):
             store.update_signal(u["id"], {k: v for k, v in u.items() if k != "id"})
@@ -309,7 +314,7 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
     return r.scan_every_sec
 
 
-def run_loop(store, sc, unapproved: bool, max_seconds: float, state: dict,
+def run_loop(store, sc, watch: bool, max_seconds: float, state: dict,
              clock=lambda: datetime.now(timezone.utc), sleep=time.sleep, cycle_fn=None) -> str:
     """Keeps scanning until one of three things happens, then returns why it stopped:
       'stopped'  the admin pressed Stop on the site (scanner_state.running is false)
@@ -334,7 +339,7 @@ def run_loop(store, sc, unapproved: bool, max_seconds: float, state: dict,
         if hasattr(store, "any_receivers") and not store.any_receivers():
             return "nobody receiving"
         try:
-            wait = cycle_fn(store, sc, now, unapproved, state)
+            wait = cycle_fn(store, sc, now, watch, state)
         except Exception as e:
             log.warning("loop error: %s", e)
             try:
@@ -350,7 +355,9 @@ def main() -> None:
     url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_SERVICE_KEY")
     store = Db(url, key) if url and key else LocalStore()
     local = isinstance(store, LocalStore)
-    unapproved = (os.getenv("SEND_UNAPPROVED") or "no").lower() == "yes"   # quality gate: only tested strategies send signals unless SEND_UNAPPROVED=yes is set on purpose
+    # untested watch lane: ON by default (Emmanuel, 2026-12-28). WATCH_LANE=no turns it
+    # off; legacy SEND_UNAPPROVED=no also turns it off, =yes turns it on.
+    watch = (os.getenv("WATCH_LANE") or os.getenv("SEND_UNAPPROVED") or "yes").lower() == "yes"
     sc = Scanner(make_feed())
     log.info("Scanner started in %s mode.", "LOCAL (files and Telegram)" if local else "ONLINE (Supabase)")
     if telegram("FX Desk scanner started."):
@@ -360,7 +367,7 @@ def main() -> None:
     state: dict = {}
     if "--once" in sys.argv:                          # cron hosts (Render Cron Job, GitHub Actions): do one pass and exit
         try:
-            cycle(store, sc, datetime.now(timezone.utc), unapproved, state, once=True)
+            cycle(store, sc, datetime.now(timezone.utc), watch, state, once=True)
         except Exception as e:
             log.error("run failed: %s", e)
             try:
@@ -374,7 +381,7 @@ def main() -> None:
         log.info("Another scanner is already running. This one exits without scanning, so there is never a second scan.")
         return
     try:
-        reason = run_loop(store, sc, unapproved, max_minutes * 60, state)
+        reason = run_loop(store, sc, watch, max_minutes * 60, state)
     finally:
         if hasattr(store, "release_lease"):
             store.release_lease()

@@ -83,6 +83,16 @@ SIGNAL_SESSION_END_UTC = 17
 NEWS_BEFORE_MIN = 30                 # no new signal this long before high-impact news for its currencies
 NEWS_AFTER_MIN = 15                  # or this long after it
 
+# --- untested watch lane (Emmanuel, 2026-12-28): raw setups from combos that have not
+# cleared probation, published clearly marked approved=False so quality can be judged,
+# with their own guardrails so ~142 raw session triggers/day cannot flood the site.
+# Same session and news rules as approved. Watch never counts toward approved caps and
+# never auto-trades. Toggle: WATCH_LANE=no in the scanner environment turns it off
+# (legacy SEND_UNAPPROVED=no also turns it off). Default is ON.
+MAX_WATCH_PER_DAY = 10               # watch signals per UTC day, all pairs
+MAX_WATCH_OPEN_PER_PAIR = 1          # open watch signals per pair (opposite side also blocked)
+MAX_WATCH_OPEN_USD_SAME_DIRECTION = 3  # open watch signals leaning the same way on USD
+
 PRESETS = {
     "small": {"small_account": True, "scalp_target": 2, "runner_max": 1, "max_lot_per_trade": 0.01,
               "max_total_lots": 0.05, "risk_budget_pct": 15.0, "hard_stop_atr": 2.0, "margin_use_max_pct": 40.0,

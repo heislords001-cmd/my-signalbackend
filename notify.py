@@ -13,7 +13,7 @@ def format_signal(s: dict) -> str:
     if s.get("grade") == "A":
         lines.append("PREMIUM grade A: passed the stricter test.")
     if s.get("approved") is False:
-        lines.append("WARNING: UNTESTED. This strategy has not passed the backtest. Demo account only.")
+        lines.append("UNTESTED WATCH: not approved, do not auto-trade. This strategy has not passed the backtest.")
     lines += [f"Entry about {s['entry']}", f"Stop {s['sl']}", f"TP1 {s['tp1']}   TP2 {s['tp2']}",
               f"Valid until {s['expires_at'][11:16]} UTC. Hold up to {s['max_hold_min'] // 60}h.", f"{s['htf']} trend agrees."]
     if s.get("pf"):

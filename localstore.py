@@ -40,6 +40,8 @@ class LocalStore:
         day = now.strftime("%Y-%m-%d")
         return {"open_approved": [r for r in rows if r.get("approved") and not r.get("outcome")],
                 "approved_today": sum(1 for r in rows if r.get("approved") and str(r.get("created_at", "")).startswith(day)),
+                "open_watch": [r for r in rows if r.get("approved") is False and not r.get("outcome")],
+                "watch_today": sum(1 for r in rows if r.get("approved") is False and str(r.get("created_at", "")).startswith(day)),
                 "recent": rows[-200:], "news_events": []}
 
     def live_closed(self) -> list[dict]:

@@ -57,7 +57,7 @@ def test_rate_then_scan_then_dedupe():
     assert s.scan(at + timedelta(seconds=30), r) == []   # same candle: no duplicate
 
 
-def test_weekend_and_unapproved_are_silent():
+def test_weekend_and_watch_off_are_silent():
     r = Rules()
     s = setup()
     s.rate_all(r)
@@ -66,7 +66,7 @@ def test_weekend_and_unapproved_are_silent():
     for k in s.ratings:
         s.ratings[k]["ok"] = False
     s.feed.end = BASE.index[5000]
-    assert s.scan(pd.Timestamp("2026-03-18 12:00", tz="UTC").to_pydatetime(), r) == []   # nothing approved: nothing sent
+    assert s.scan(pd.Timestamp("2026-03-18 12:00", tz="UTC").to_pydatetime(), r, watch=False) == []   # watch off, nothing approved: nothing sent
 
 
 def test_outcomes():

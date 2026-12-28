@@ -141,21 +141,27 @@ class Scanner:
                 log.warning("snapshot %s: %s", sym, ex)
         return rows
 
-    def scan(self, now: datetime, r: Rules, unapproved: bool = False, gate_clock: bool = False,
+    def scan(self, now: datetime, r: Rules, watch: bool = True, gate_clock: bool = False,
              context: dict | None = None) -> list[dict]:
-        """context (from worker): open_approved, approved_today, recent, news_events.
-        Approved publishing is session, news, dedupe and cap filtered. Unapproved mode (explicit
-        opt-in only) still shows untested setups, marked approved=False, outside the caps."""
+        """context (from worker): open_approved, approved_today, open_watch, watch_today,
+        recent (with approved flag), news_events.
+        Approved lane: combos that cleared probation, session/news/dedupe/cap filtered.
+        Watch lane (default on, Emmanuel 2026-12-28): combos that have not cleared probation
+        publish as approved=False, source='watch', under the same session and news rules,
+        economic dedupe, cooldown and their own caps, so raw setups are visible and tracked
+        to outcome without flooding. Approved takes precedence: a move that publishes
+        approved never also publishes as watch, and watch never uses approved cap slots."""
         out: list[dict] = []
-        stats = {"checked": 0, "triggers": 0, "published": 0, "blocked": {}}
+        stats = {"checked": 0, "triggers": 0, "published": 0, "published_approved": 0,
+                 "published_watch": 0, "blocked": {}}
         self.last_scan_stats = stats
         def blocked(reason: str) -> None:
             stats["blocked"][reason] = stats["blocked"].get(reason, 0) + 1
         ctx = context or {}
         if not market_open(now) or not (r.scan_start_utc <= now.hour < r.scan_end_utc):
             return out
-        if not unapproved and not signal_gate.in_session(now):
-            return out                      # approved signals only in liquid hours, 07:00-17:00 UTC
+        if not signal_gate.in_session(now):
+            return out                      # both lanes only in liquid hours, 07:00-17:00 UTC
         ts = pd.Timestamp(now).tz_localize("UTC") if pd.Timestamp(now).tzinfo is None else pd.Timestamp(now)
         for sym in PAIRS:
             if sym in r.pairs_off:
@@ -163,7 +169,7 @@ class Scanner:
             for tf, (htf, valid, hold) in TIMEFRAMES.items():
                 if gate_clock and (now.hour * 60 + now.minute) % TF_MIN[tf] >= GATE[tf]:
                     continue                                    # cron mode: skip while no new candle has closed
-                names = [n for n in SIGNAL_FUNCS if unapproved or self.gate.publishable(sym, tf, n, bool(self.ratings.get((sym, tf, n), {}).get("ok")))]
+                names = [n for n in SIGNAL_FUNCS if watch or self.gate.publishable(sym, tf, n, bool(self.ratings.get((sym, tf, n), {}).get("ok")))]
                 last = self.last_bar.get((sym, tf))
                 if not names or (last is not None and ts < last + pd.Timedelta(minutes=2 * TF_MIN[tf])):
                     continue                                    # nothing approved, or the next candle has not closed yet
@@ -194,12 +200,11 @@ class Scanner:
                             blocked("cooldown")
                             continue
                         approved = self.gate.publishable(sym, tf, name, bool(self.ratings.get((sym, tf, name), {}).get("ok")))
-                        if approved:
-                            news_hit = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
-                            if news_hit:
-                                blocked("news")
-                                log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, news_hit)
-                                continue
+                        news_hit = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
+                        if news_hit:
+                            blocked("news")
+                            log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, news_hit)
+                            continue
                         self.last_sent[key] = df.index[-1]
                         rt = self.ratings.get((sym, tf, name), NOT_ENOUGH_DATA)
                         e = s.entry
@@ -215,22 +220,23 @@ class Scanner:
                                     "atr": _round(s.atr, e), "bar_time": df.index[-1].isoformat(),
                                     "expires_at": (bar_close + pd.Timedelta(minutes=valid * TF_MIN[tf])).isoformat(),
                                     "max_hold_min": hold * TF_MIN[tf], "win_rate": round(rt["win_rate"], 4),
-                                    "pf": round(rt["pf"], 3), "bt_trades": rt["n"], "approved": approved, "agree_count": 1})
+                                    "pf": round(rt["pf"], 3), "bt_trades": rt["n"], "approved": approved,
+                                    "source": "approved" if approved else "watch", "agree_count": 1})
                 except Exception as ex:
                     log.warning("%s %s: %s", sym, tf, ex)
-        if unapproved:
-            stats["published"] = len(out)
-            if stats["triggers"]:
-                log.info("scan: %s", stats)
-            return out
-        kept, reasons = signal_gate.dedupe(out, ctx.get("recent") or [], TF_MIN)
+        recent = ctx.get("recent") or []
+        rank = lambda x: (x.get("pf") or 0) + 0.1 * (x.get("agree_count", 1) - 1)   # confluence wins cap slots
+        # approved first, deduped only against approved already published: an earlier watch
+        # signal on the same move must never block the approved version of it
+        kept, reasons = signal_gate.dedupe([c for c in out if c["approved"]],
+                                           [x for x in recent if x.get("approved")], TF_MIN)
         for reason in reasons:
             blocked("dedupe")
             log.info("dedupe: %s", reason)
         open_approved = list(ctx.get("open_approved") or [])
         today = int(ctx.get("approved_today") or 0)
         final = []
-        for cand in sorted(kept, key=lambda x: (x.get("pf") or 0) + 0.1 * (x.get("agree_count", 1) - 1), reverse=True):
+        for cand in sorted(kept, key=rank, reverse=True):
             reason = signal_gate.cap_reason(cand, open_approved, today)
             if reason:
                 blocked("cap")
@@ -240,6 +246,30 @@ class Scanner:
             final.append(cand)
             open_approved.append(cand)
             today += 1
+        stats["published_approved"] = len(final)
+        if watch:
+            # watch dedupes against everything already published plus this scan's approved,
+            # so the same move never appears in both lanes
+            kept_w, reasons_w = signal_gate.dedupe([c for c in out if not c["approved"]],
+                                                   list(recent) + final, TF_MIN)
+            for reason in reasons_w:
+                blocked("watch_dedupe")
+                log.info("watch dedupe: %s", reason)
+            open_watch = list(ctx.get("open_watch") or [])
+            watch_today = int(ctx.get("watch_today") or 0)
+            watch_final = []
+            for cand in sorted(kept_w, key=rank, reverse=True):
+                reason = signal_gate.watch_cap_reason(cand, open_watch, watch_today)
+                if reason:
+                    blocked("watch_cap")
+                    log.info("%s %s %s watch held back: %s", cand["symbol"], cand["timeframe"], cand["strategy"], reason)
+                    continue
+                cand.pop("agree_count", None)
+                watch_final.append(cand)
+                open_watch.append(cand)
+                watch_today += 1
+            stats["published_watch"] = len(watch_final)
+            final += watch_final
         stats["published"] = len(final)
         if stats["triggers"] or stats["blocked"]:
             log.info("scan: %s", stats)      # quiet days stay diagnosable: triggers vs each block reason
