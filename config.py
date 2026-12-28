@@ -67,6 +67,11 @@ class Rules:
 
 # --- signal quality gate (phase 1): probation, suspension, portfolio caps, session and news filters ---
 PROBATION_PASSES = 1                 # daily rating passes before a combo publishes as approved (Emmanuel, 2026-12-28)
+# backtest rating bar (moderate loosening, Emmanuel 2026-12-28: old bar 1.2/1.3/1.2/40 left 1-2 of 120 combos publishable)
+RATING_TRAIN_PF = 1.1                # min profit factor on the first 70% (trial)
+RATING_TEST_PF = 1.15                # min profit factor on the last 30% (exam, data not tuned on)
+RATING_OVERALL_PF = 1.1              # min profit factor across the whole history
+RATING_MIN_TEST_TRADES = 25          # min trades in the exam half
 SUSPEND_TRADES = 10                  # live closed approved signals in the rolling suspension window
 SUSPEND_PF = 0.8                     # suspend below this live profit factor
 SUSPEND_NET_R = -5.0                 # or below this live net R over the window

@@ -96,7 +96,13 @@ def test_rating_gate():
     assert not backtest.rate(sg, df, 48, min_test=50)["ok"]                   # too few trades in the exam: not approved
     assert backtest.rate(*reversed(rigged(True)), 48, min_test=3)["grade"] == "B"   # approved but exam too short for the top grade
     df, sg = rigged(True, n=2400)
-    assert backtest.rate(sg, df, 48, min_test=25)["grade"] == "A"              # long clean exam: top grade (the rule now asks for 40 trades by default; this sample is for the top grade)
+    assert backtest.rate(sg, df, 48, min_test=25)["grade"] == "A"              # long clean exam: top grade
+    # moderate rating bar (Emmanuel 2026-12-28): defaults are the loosened thresholds, in one config place
+    import config
+    assert (config.RATING_TRAIN_PF, config.RATING_TEST_PF, config.RATING_OVERALL_PF,
+            config.RATING_MIN_TEST_TRADES) == (1.1, 1.15, 1.1, 25)
+    import inspect
+    assert inspect.signature(backtest.rate).parameters["min_test"].default == 25
     df, sg = rigged(False)
     assert backtest.rate(sg, df, 48, min_test=3)["grade"] is None
 
