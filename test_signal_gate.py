@@ -2,7 +2,7 @@
 Run: python3 test_signal_gate.py"""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import signal_gate as g
 from strategies import TF_MIN
@@ -15,14 +15,14 @@ def cand(sym="EURUSD", side="buy", tf="M5", strat="trend_pullback", pf=1.4, bar=
             "bar_time": bar, "agreement": "H1 agrees", "agree_count": 1, "approved": True}
 
 
-def test_probation_needs_two_consecutive_passes():
+def test_probation_clears_on_one_pass():
     gate = g.Gate()
     gate.record_rating("EURUSD", "H1", "trend_pullback", True, NOW)
-    assert gate.status("EURUSD", "H1", "trend_pullback", True) == "probation"
-    assert not gate.publishable("EURUSD", "H1", "trend_pullback", True)
-    gate.record_rating("EURUSD", "H1", "trend_pullback", True, NOW)
+    assert gate.status("EURUSD", "H1", "trend_pullback", True) == "approved"   # 1 pass, Emmanuel 2026-12-28
     assert gate.publishable("EURUSD", "H1", "trend_pullback", True)
-    gate.record_rating("EURUSD", "H1", "trend_pullback", False, NOW)   # a fail resets the streak
+    gate.record_rating("EURUSD", "H1", "trend_pullback", False, NOW)   # same UTC day: re-rating cannot move the streak
+    assert gate.publishable("EURUSD", "H1", "trend_pullback", True)
+    gate.record_rating("EURUSD", "H1", "trend_pullback", False, NOW + timedelta(days=1))   # next day fail resets
     assert not gate.publishable("EURUSD", "H1", "trend_pullback", True)
     assert gate.status("EURUSD", "H1", "trend_pullback", False) == "failed"
 
@@ -36,9 +36,8 @@ def test_suspension_and_repass():
     assert not e["suspended"]
     e = gate.record_live("XAUUSD", "M15", "fvg_retrace", [-1.0] * 8 + [1.5] * 2, NOW, total=10)  # PF 0.375: suspend
     assert e["suspended"] and gate.status("XAUUSD", "M15", "fvg_retrace", True) == "suspended"
-    gate.record_rating("XAUUSD", "M15", "fvg_retrace", True, NOW)     # re-pass clears, probation restarts
-    assert gate.status("XAUUSD", "M15", "fvg_retrace", True) == "probation"
-    gate.record_rating("XAUUSD", "M15", "fvg_retrace", True, NOW)
+    gate.record_rating("XAUUSD", "M15", "fvg_retrace", True, NOW + timedelta(days=1))   # re-pass clears suspension
+    assert gate.status("XAUUSD", "M15", "fvg_retrace", True) == "approved"   # 1 pass clears probation
     assert gate.publishable("XAUUSD", "M15", "fvg_retrace", True)
     e = gate.record_live("XAUUSD", "M15", "fvg_retrace", [-1.0] * 8 + [1.5] * 2, NOW, total=10)
     assert not e["suspended"]      # same old window, no new closed signal: re-pass stands

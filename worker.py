@@ -25,6 +25,8 @@ from notify_alerts import send_alert
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("worker")
 
+TIMEOUT_REASON = "timeout"   # run_loop return value when the 5.5h limit is hit; should_chain keys off this exact string
+
 
 class Db:
     """Your Supabase database (ONLINE mode)."""
@@ -306,7 +308,7 @@ def run_loop(store, sc, unapproved: bool, max_seconds: float, state: dict,
                     store.set_running(False)
                 except Exception as e:
                     log.warning("could not mark scanner paused: %s", e)
-            return "timeout"
+            return TIMEOUT_REASON
         if hasattr(store, "running") and not store.running():
             return "stopped"
         if hasattr(store, "any_receivers") and not store.any_receivers():
@@ -359,33 +361,42 @@ def main() -> None:
     log.info("Scanner stopped: %s", reason)
     try:
         if should_chain(reason, store.any_receivers() if hasattr(store, "any_receivers") else False, market_open(datetime.now(timezone.utc))):
-            chain_next_run()
+            # run_loop marked the site paused at the time limit; the chained run would read
+            # running=false and exit as "stopped", so flip it back on for the hand-over.
+            if hasattr(store, "set_running"):
+                store.set_running(True)
+            if not chain_next_run() and hasattr(store, "set_running"):
+                store.set_running(False)   # hand-over failed: do not leave the site claiming running
     except Exception as e:  # never let the hand-over fail the run: log it and finish cleanly
         log.warning("could not decide on the next run: %s", e)
 
 
-if __name__ == "__main__":
-    main()
 
 
 def should_chain(reason: str, admin_receiving: bool, market_open_now: bool) -> bool:
     """Start the next run only when this one ended on its time limit, the admin is still on, and forex is open."""
-    return reason == "time limit" and admin_receiving and market_open_now
+    return reason == TIMEOUT_REASON and admin_receiving and market_open_now
 
 
-def chain_next_run() -> None:
-    """Ask GitHub to start the next scanner run. Uses the built-in token, which may start this workflow again."""
+def chain_next_run() -> bool:
+    """Ask GitHub to start the next scanner run. Uses the built-in token, which may start this workflow again.
+    Returns True only when GitHub accepted the dispatch."""
     import os
     import requests
     repo = os.environ.get("GITHUB_REPOSITORY")
     token = os.environ.get("GITHUB_TOKEN")
     if not repo or not token:
         log.warning("next scanner run NOT requested: GITHUB_REPOSITORY or GITHUB_TOKEN is missing")
-        return
+        return False
     try:
         r = requests.post(f"https://api.github.com/repos/{repo}/actions/workflows/scanner.yml/dispatches",
                           headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
                           json={"ref": "main"}, timeout=30)
         log.info("next scanner run requested: GitHub answered %s", r.status_code)
+        return r.status_code in (200, 201, 204)
     except requests.RequestException as e:
         log.warning("next scanner run not requested: %s", e)
+        return False
+
+if __name__ == "__main__":
+    main()

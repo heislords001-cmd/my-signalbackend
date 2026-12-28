@@ -102,8 +102,9 @@ def test_summary_explains_a_quiet_feed():
     assert m["approved"] == 0 and m["combos"] == len(s.ratings) and "probation" in m["note"]
     k = next(iter(s.ratings))
     s.ratings[k]["ok"] = True
-    assert s.summary()["approved"] == 0 and s.summary()["probation"] == 1   # one pass is probation, not approval
-    s.gate.state[f"{k[0]}|{k[1]}|{k[2]}"] = {"streak": 2, "suspended": False}
+    s.gate.state[f"{k[0]}|{k[1]}|{k[2]}"] = {"streak": 0, "suspended": False}
+    assert s.summary()["approved"] == 0 and s.summary()["probation"] == 0   # passed today but no streak recorded: not approved
+    s.gate.state[f"{k[0]}|{k[1]}|{k[2]}"] = {"streak": 1, "suspended": False}   # one pass clears probation (2026-12-28)
     assert s.summary()["approved"] == 1 and "cleared probation" in s.summary()["note"]
     sent = {}
     db = worker.Db("https://x.supabase.co", "k")

@@ -66,7 +66,7 @@ class Rules:
 
 
 # --- signal quality gate (phase 1): probation, suspension, portfolio caps, session and news filters ---
-PROBATION_PASSES = 2                 # consecutive daily rating passes before a combo publishes as approved
+PROBATION_PASSES = 1                 # daily rating passes before a combo publishes as approved (Emmanuel, 2026-12-28)
 SUSPEND_TRADES = 10                  # live closed approved signals in the rolling suspension window
 SUSPEND_PF = 0.8                     # suspend below this live profit factor
 SUSPEND_NET_R = -5.0                 # or below this live net R over the window

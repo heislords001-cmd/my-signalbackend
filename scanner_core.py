@@ -64,7 +64,7 @@ class Scanner:
         if combos == 0 or with_data == 0:
             note = "No price data came back from Yahoo, so nothing could be tested. If this runs on GitHub, Yahoo may be blocking it."
         elif approved == 0:
-            note = "No strategy has cleared probation yet, so no approved signals are sent. A combination must pass the test on two rating runs in a row first."
+            note = "No strategy has cleared probation yet, so no approved signals are sent. A combination must pass the daily rating test first."
         else:
             note = (f"{approved} of {combos} combinations cleared probation and may publish. "
                     f"{counts['probation']} on probation, {counts['suspended']} suspended.")

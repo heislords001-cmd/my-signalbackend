@@ -2,9 +2,10 @@
 
 Pure logic, no network. worker.py persists the gate state as JSON in the existing settings table
 (data.signal_gate) online, or data/gate_state.json locally, so no schema change is needed.
-A combination publishes as approved only after passing the backtest rating on two consecutive
-rating runs, and it is suspended after 10 live closed approved signals with PF below 0.8 or
-net below -5R, until a later rating run passes it again (then probation starts over).
+A combination publishes as approved after passing the backtest rating once (PROBATION_PASSES,
+set to 1 by Emmanuel on 2026-12-28), and it is suspended after 10 live closed approved signals
+with PF below 0.8 or net below -5R, until a later rating run passes it again. Rating is recorded
+at most once per UTC day per combination, so restarts cannot farm streaks.
 """
 from __future__ import annotations
 
@@ -76,9 +77,18 @@ class Gate:
                                          "live_n": 0, "live_pf": None, "live_net_r": None})
 
     def record_rating(self, symbol: str, timeframe: str, strategy: str, passed: bool, now: datetime) -> dict:
-        """One rating run result. Two consecutive passes clear probation. A pass after suspension
-        clears the suspension and counts as the first probation pass, so it must pass again next run."""
+        """One rating run result. PROBATION_PASSES passes clear probation. A pass after suspension
+        clears the suspension and counts as a probation pass. Only the first rating of a UTC day
+        counts: a same-day re-rating (for example after a restart) leaves the streak untouched."""
         e = self._entry(key(symbol, timeframe, strategy))
+        last = e.get("last_rated_at")
+        if last:
+            try:
+                last_day = datetime.fromisoformat(str(last).replace("Z", "+00:00")).date()
+            except ValueError:
+                last_day = None
+            if last_day is not None and last_day == now.date():
+                return e
         if passed:
             if e["suspended"]:
                 e["suspended"] = False
