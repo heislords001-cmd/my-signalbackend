@@ -47,7 +47,14 @@ class YahooFeed:
         if isinstance(df.columns, pd.MultiIndex):
             df = df.copy()
             df.columns = df.columns.get_level_values(0)
-        df = df.rename(columns=str.lower)[["open", "high", "low", "close"]].dropna()
+        df = df.rename(columns=str.lower)[["open", "high", "low", "close"]].apply(pd.to_numeric, errors="coerce").dropna()
+        df = df.sort_index()
+        df = df[~df.index.duplicated(keep="last")]          # Yahoo occasionally repeats a candle; last copy wins
+        sane = ((df[["open", "high", "low", "close"]] > 0).all(axis=1)
+                & (df["high"] >= df[["open", "close"]].max(axis=1))
+                & (df["low"] <= df[["open", "close"]].min(axis=1))
+                & (df["high"] >= df["low"]))
+        df = df[sane]                                        # drop corrupt rows before they poison ATR/EMA
         idx = pd.to_datetime(df.index)
         df.index = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
         if tf == "H4":

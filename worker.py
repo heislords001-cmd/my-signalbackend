@@ -27,6 +27,10 @@ log = logging.getLogger("worker")
 
 TIMEOUT_REASON = "timeout"   # run_loop return value when the 5.5h limit is hit; should_chain keys off this exact string
 
+def pd_ts(iso: str) -> float:
+    """Saved rating timestamp to epoch seconds (for the once-a-day re-rate clock)."""
+    return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+
 
 class Db:
     """Your Supabase database (ONLINE mode)."""
@@ -111,7 +115,7 @@ class Db:
 
     def live_closed(self) -> list[dict]:
         return self._get("signals", "approved=is.true&outcome=not.is.null&result_r=not.is.null"
-                                    "&select=symbol,timeframe,strategy,result_r,closed_at&order=closed_at.asc&limit=1000")
+                                    "&select=symbol,timeframe,strategy,result_r,closed_at&order=closed_at.desc&limit=1000")[::-1]  # newest 1000, back to oldest-first
 
     def load_stats(self) -> list[dict]:
         return self._get("strategy_stats", "select=*")
@@ -207,13 +211,24 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
         except Exception as e:
             log.warning("gate state not loaded, probation starts fresh: %s", e)
         state["gate_loaded"] = True
-    if once and not sc.ratings:
-        saved = store.load_stats()
-        if fresh(saved):
-            sc.load_ratings(saved)
+    if not sc.ratings:
+        # chain runs start fresh every 5.5h: reuse today's saved rating instead of re-testing
+        # every combo for minutes while signals wait. Re-rate only when it is a day old.
+        try:
+            saved = store.load_stats()
+        except Exception as e:
+            saved = []
+            log.warning("saved ratings not loaded: %s", e)
+        try:
+            if fresh(saved, hours=24):
+                sc.load_ratings(saved)
+                state["rated"] = min(pd_ts(r["updated_at"]) for r in saved)
+        except Exception as e:
+            sc.ratings = {}
+            log.warning("saved ratings unusable, will re-test: %s", e)
     if not sc.ratings or (not once and time.time() - state.get("rated", 0.0) > 86400):      # re-test every strategy about once a day
         log.info("Testing every pair, timeframe and strategy. This takes a few minutes...")
-        rows = sc.rate_all(r, now)
+        rows = sc.rate_all(r, now, heartbeat=lambda: store.beat(datetime.now(timezone.utc)))
         store.save_stats(rows)
         if hasattr(store, "save_gate_state"):
             store.save_gate_state(sc.gate.to_json())
@@ -252,8 +267,13 @@ def cycle(store, sc: Scanner, now: datetime, unapproved: bool, state: dict, once
         maybe_refresh_rules(store)
         state["_yt_date"] = today_str
     since = (now - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    if once:
-        sc.seed_cooldown(store.recent_signals(since))
+    if not state.get("cooldown_seeded"):
+        # a chained run must not re-publish the same move: seed cooldown from recent signals once
+        try:
+            sc.seed_cooldown(store.recent_signals(since))
+        except Exception as e:
+            log.warning("cooldown not seeded: %s", e)
+        state["cooldown_seeded"] = True
     context = {}
     if not unapproved and hasattr(store, "approved_context"):
         try:

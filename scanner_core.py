@@ -54,6 +54,7 @@ class Scanner:
         self.last_bar: dict[tuple, pd.Timestamp] = {}
         self.last_sent: dict[tuple, pd.Timestamp] = {}
         self.htf_cache: dict[tuple, tuple[datetime, pd.DataFrame]] = {}
+        self.last_scan_stats: dict = {}
 
     def summary(self) -> dict:
         """What the site should tell you: how many strategy combinations exist, how many passed, and why it may be quiet."""
@@ -85,11 +86,16 @@ class Scanner:
                 self.last_sent[key] = ts
 
     # ---- daily: which strategies deserve to send signals ---------------------
-    def rate_all(self, r: Rules, now: datetime | None = None) -> list[dict]:
+    def rate_all(self, r: Rules, now: datetime | None = None, heartbeat=None) -> list[dict]:
         now = now or datetime.utcnow()
         rows = []
         for sym in PAIRS:
             for tf, (htf, _valid, hold) in TIMEFRAMES.items():
+                if heartbeat is not None:
+                    try:
+                        heartbeat()      # rating takes minutes; keep the lease alive so no second scanner starts
+                    except Exception:
+                        pass
                 try:
                     df, h = self.feed.candles(sym, tf, HIST[tf]), self.feed.candles(sym, htf, HIST[htf])
                     trend = htf_trend(h, df.index, TF_MIN[htf], TF_MIN[tf], r.adx_min)
@@ -141,6 +147,10 @@ class Scanner:
         Approved publishing is session, news, dedupe and cap filtered. Unapproved mode (explicit
         opt-in only) still shows untested setups, marked approved=False, outside the caps."""
         out: list[dict] = []
+        stats = {"checked": 0, "triggers": 0, "published": 0, "blocked": {}}
+        self.last_scan_stats = stats
+        def blocked(reason: str) -> None:
+            stats["blocked"][reason] = stats["blocked"].get(reason, 0) + 1
         ctx = context or {}
         if not market_open(now) or not (r.scan_start_utc <= now.hour < r.scan_end_utc):
             return out
@@ -164,25 +174,31 @@ class Scanner:
                     self.last_bar[(sym, tf)] = df.index[-1]
                     bar_close = df.index[-1] + pd.Timedelta(minutes=TF_MIN[tf])
                     if ts - bar_close > pd.Timedelta(minutes=valid * TF_MIN[tf]):
+                        blocked("stale_feed")
                         continue                                # stale (for example after an outage)
+                    stats["checked"] += len(names)
                     trend = htf_trend(self._htf(sym, htf, now), df.index, TF_MIN[htf], TF_MIN[tf], r.adx_min)
                     spread = self.feed.spread(sym) if hasattr(self.feed, "spread") else 0.0
                     for name in names:
                         sg = SIGNAL_FUNCS[name](df, trend)
                         if sg.empty or sg.index[-1] != df.index[-1]:
                             continue
+                        stats["triggers"] += 1
                         s = sg.iloc[-1]
                         if spread and spread > r.max_spread_atr * s.atr:
+                            blocked("spread")
                             continue
                         side = "buy" if s.side == 1 else "sell"
                         key = (sym, side, tf, name)
                         if key in self.last_sent and df.index[-1] - self.last_sent[key] < pd.Timedelta(minutes=r.cooldown_bars * TF_MIN[tf]):
+                            blocked("cooldown")
                             continue
                         approved = self.gate.publishable(sym, tf, name, bool(self.ratings.get((sym, tf, name), {}).get("ok")))
                         if approved:
-                            blocked = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
-                            if blocked:
-                                log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, blocked)
+                            news_hit = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
+                            if news_hit:
+                                blocked("news")
+                                log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, news_hit)
                                 continue
                         self.last_sent[key] = df.index[-1]
                         rt = self.ratings.get((sym, tf, name), NOT_ENOUGH_DATA)
@@ -203,22 +219,30 @@ class Scanner:
                 except Exception as ex:
                     log.warning("%s %s: %s", sym, tf, ex)
         if unapproved:
+            stats["published"] = len(out)
+            if stats["triggers"]:
+                log.info("scan: %s", stats)
             return out
         kept, reasons = signal_gate.dedupe(out, ctx.get("recent") or [], TF_MIN)
         for reason in reasons:
+            blocked("dedupe")
             log.info("dedupe: %s", reason)
         open_approved = list(ctx.get("open_approved") or [])
         today = int(ctx.get("approved_today") or 0)
         final = []
-        for cand in sorted(kept, key=lambda x: x.get("pf") or 0, reverse=True):
+        for cand in sorted(kept, key=lambda x: (x.get("pf") or 0) + 0.1 * (x.get("agree_count", 1) - 1), reverse=True):
             reason = signal_gate.cap_reason(cand, open_approved, today)
             if reason:
+                blocked("cap")
                 log.info("%s %s %s held back: %s", cand["symbol"], cand["timeframe"], cand["strategy"], reason)
                 continue
             cand.pop("agree_count", None)
             final.append(cand)
             open_approved.append(cand)
             today += 1
+        stats["published"] = len(final)
+        if stats["triggers"] or stats["blocked"]:
+            log.info("scan: %s", stats)      # quiet days stay diagnosable: triggers vs each block reason
         return final
 
     def _agreement(self, sym, tf, htf, side, df, now, r) -> str:
@@ -255,8 +279,9 @@ class Scanner:
                 if res:
                     pip = 0.01 if s["symbol"].endswith("JPY") else 0.1 if s["symbol"] == "XAUUSD" else 0.0001
                     pips = res[1] * abs(s["entry"] - s["sl"]) / pip
+                    hit_close = after.index[res[2] - 1] + pd.Timedelta(minutes=TF_MIN[tf])
                     updates.append({"id": s["id"], "outcome": res[0], "result_r": round(res[1], 3),
-                                    "result_pips": round(pips, 1), "closed_at": now.isoformat()})
+                                    "result_pips": round(pips, 1), "closed_at": hit_close.isoformat()})
             except Exception as ex:
                 log.warning("outcome %s: %s", s.get("id"), ex)
         return updates
