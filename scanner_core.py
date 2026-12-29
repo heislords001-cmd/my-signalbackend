@@ -13,13 +13,15 @@ from strategies import NAMES, SIGNAL_FUNCS, TF_MIN, TIMEFRAMES, htf_trend
 from strategy import atr as _atr, ema as _ema
 from account_risk import fit_stop, stop_warning
 import signal_gate
+from delivery import build_delivery
 from signal_gate import Gate
 
 TOP_TF = {"M5": "H4", "M15": "D1"}   # the timeframe above the higher one, for the agreement line
 
 log = logging.getLogger("scanner")
 HIST = {"M5": 40000, "M15": 20000, "H1": 10000, "H4": 3000, "D1": 1000}   # candles used for backtests
-NOT_ENOUGH_DATA = {"n": 0, "win_rate": 0.0, "pf": 0.0, "expectancy": 0.0, "max_dd": 0.0, "test_pf": 0.0, "test_n": 0, "ok": False, "grade": None}
+NOT_ENOUGH_DATA = {"n": 0, "win_rate": 0.0, "pf": 0.0, "expectancy": 0.0, "max_dd": 0.0, "test_pf": 0.0, "test_n": 0, "ok": False, "grade": None,
+                   "mae_med_r": None, "mae_p75_r": None, "mae_win_med_r": None, "mae_win_p75_r": None, "hold_med_bars": None, "hold_p75_bars": None}
 GATE = {"M5": 5, "M15": 10, "H1": 10}   # cron mode: only look this many minutes after a candle closes (M5 = always, so a late run never misses one)
 LIVE = 1500                                                              # candles used to look for a live signal
 
@@ -77,7 +79,9 @@ class Scanner:
             self.ratings[(x["symbol"], x["timeframe"], x["strategy"])] = {
                 "ok": bool(x["enabled"]), "n": x.get("trades") or 0, "win_rate": float(x.get("win_rate") or 0), "pf": float(x.get("pf") or 0),
                 "expectancy": float(x.get("expectancy") or 0), "max_dd": float(x.get("max_dd") or 0), "test_pf": float(x.get("test_pf") or 0),
-                "test_n": x.get("test_n") or 0, "grade": None}
+                "test_n": x.get("test_n") or 0, "grade": None,
+                **{k: (float(x[k]) if x.get(k) is not None else None)
+                   for k in ("mae_med_r", "mae_p75_r", "mae_win_med_r", "mae_win_p75_r", "hold_med_bars", "hold_p75_bars")}}
 
     def seed_cooldown(self, rows: list[dict]) -> None:
         for x in rows:
@@ -110,6 +114,8 @@ class Scanner:
                     rows.append({"symbol": sym, "timeframe": tf, "strategy": name, "enabled": res["ok"], "trades": res["n"],
                                  "win_rate": round(res["win_rate"], 4), "pf": round(res["pf"], 3), "expectancy": round(res["expectancy"], 4),
                                  "max_dd": round(res["max_dd"], 2), "test_pf": round(res["test_pf"], 3), "test_n": res["test_n"],
+                                 **{k: (round(res[k], 3) if res.get(k) is not None else None)
+                                    for k in ("mae_med_r", "mae_p75_r", "mae_win_med_r", "mae_win_p75_r", "hold_med_bars", "hold_p75_bars")},
                                  "updated_at": datetime.utcnow().isoformat() + "Z"})
         return rows
 
@@ -220,11 +226,17 @@ class Scanner:
                                     "expires_at": (bar_close + pd.Timedelta(minutes=valid * TF_MIN[tf])).isoformat(),
                                     "max_hold_min": hold * TF_MIN[tf], "win_rate": round(rt["win_rate"], 4),
                                     "pf": round(rt["pf"], 3), "bt_trades": rt["n"], "approved": approved,
-                                    "source": "approved" if approved else "watch", "agree_count": 1})
+                                    "source": "approved" if approved else "watch", "agree_count": 1,
+                                    "delivery": build_delivery(side=side, entry=e, sl=fit["sl"], tp1=fit["tp1"], tp2=fit["tp2"],
+                                                               rating=rt, tf_minutes=TF_MIN[tf], valid_bars=valid,
+                                                               max_hold_min=hold * TF_MIN[tf], agreement=agree,
+                                                               news=news_hit)})
                 except Exception as ex:
                     log.warning("%s %s: %s", sym, tf, ex)
         recent = ctx.get("recent") or []
-        rank = lambda x: (x.get("pf") or 0) + 0.1 * (x.get("agree_count", 1) - 1)   # confluence wins cap slots
+        def rank(x):   # confluence wins cap slots; delivery-aware: shallower typical pullback breaks PF ties
+            pb = (x.get("delivery") or {}).get("pullback") or {}
+            return (x.get("pf") or 0) + 0.1 * (x.get("agree_count", 1) - 1) - 0.05 * max(0.0, (pb.get("mae_p75_r") or 0.5) - 0.5)
         # approved first, deduped only against approved already published: an earlier watch
         # signal on the same move must never block the approved version of it
         kept, reasons = signal_gate.dedupe([c for c in out if c["approved"]],
@@ -241,6 +253,8 @@ class Scanner:
                 blocked("cap")
                 log.info("%s %s %s held back: %s", cand["symbol"], cand["timeframe"], cand["strategy"], reason)
                 continue
+            if cand.get("delivery") is not None:
+                cand["delivery"]["confluence"] = cand.get("agree_count", 1)
             cand.pop("agree_count", None)
             final.append(cand)
             open_approved.append(cand)
@@ -263,6 +277,8 @@ class Scanner:
                     blocked("watch_cap")
                     log.info("%s %s %s watch held back: %s", cand["symbol"], cand["timeframe"], cand["strategy"], reason)
                     continue
+                if cand.get("delivery") is not None:
+                    cand["delivery"]["confluence"] = cand.get("agree_count", 1)
                 cand.pop("agree_count", None)
                 watch_final.append(cand)
                 open_watch.append(cand)

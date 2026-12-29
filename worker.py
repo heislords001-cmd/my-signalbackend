@@ -134,16 +134,24 @@ class Db:
         h = {**self.h, "Prefer": "resolution=merge-duplicates"}
         requests.post(f"{self.url}/market_state?on_conflict=symbol", headers=h, json=rows, timeout=20).raise_for_status()
 
+    # delivery-profile columns (migration-11): stripped and retried if the database predates them
+    OPTIONAL_STATS_COLUMNS = {"mae_med_r", "mae_p75_r", "mae_win_med_r", "mae_win_p75_r", "hold_med_bars", "hold_p75_bars"}
+
     def save_stats(self, rows: list[dict]) -> None:
         h = {**self.h, "Prefer": "resolution=merge-duplicates"}
-        requests.post(f"{self.url}/strategy_stats?on_conflict=symbol,timeframe,strategy", headers=h, json=rows, timeout=30).raise_for_status()
+        r = requests.post(f"{self.url}/strategy_stats?on_conflict=symbol,timeframe,strategy", headers=h, json=rows, timeout=30)
+        if r.status_code == 400 and any(k in r.text for k in self.OPTIONAL_STATS_COLUMNS):
+            log.warning("strategy_stats has no delivery columns yet: saving without them. Run migration-11.sql in Supabase.")
+            rows = [{k: v for k, v in row.items() if k not in self.OPTIONAL_STATS_COLUMNS} for row in rows]
+            r = requests.post(f"{self.url}/strategy_stats?on_conflict=symbol,timeframe,strategy", headers=h, json=rows, timeout=30)
+        r.raise_for_status()
 
     def save_summary(self, summary: dict) -> None:
         known = {k: summary[k] for k in ("approved", "combos", "note") if k in summary}
         self._patch("scanner_state", "id=eq.1", {**known, "last_error": None})
 
     # columns added by later migrations. If one is missing from the database, the signal is still saved without it.
-    OPTIONAL_SIGNAL_COLUMNS = {"agreement", "risk_warning", "ai_note", "max_hold_min", "approved", "win_rate", "pf", "bt_trades", "expires_at", "htf", "source"}
+    OPTIONAL_SIGNAL_COLUMNS = {"agreement", "risk_warning", "ai_note", "max_hold_min", "approved", "win_rate", "pf", "bt_trades", "expires_at", "htf", "source", "delivery"}
 
     def new_signal(self, row: dict) -> bool:
         h = {**self.h, "Prefer": "resolution=ignore-duplicates,return=representation"}

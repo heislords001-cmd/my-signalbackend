@@ -138,4 +138,4 @@ Cross pairs such as EURJPY and GBPJPY are not included yet: their profit is in a
 **Saving signals:** if a newer column is missing from the database, the signal still saves without it, and a warning says which migration to run.
 
 ## Database migrations (run in order in Supabase, all safe to repeat)
-`migration-2.sql`, `migration-3.sql`, `migration-4.sql`, `migration-5.sql`, `migration-8.sql`, `migration-9.sql`, `migration-10.sql`.
+`migration-2.sql`, `migration-3.sql`, `migration-4.sql`, `migration-5.sql`, `migration-8.sql`, `migration-9.sql`, `migration-10.sql`, `migration-11.sql` (delivery plan: `signals.delivery` jsonb + MAE/hold profile on `strategy_stats`; until it runs, signals save without the plan and the scanner logs a warning).
