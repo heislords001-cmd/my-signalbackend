@@ -1,5 +1,5 @@
 """Untested watch lane (Emmanuel, 2026-12-28): raw setups publish marked approved=False
-under dedupe + own caps, same session/news rules, approved takes precedence.
+under dedupe + own caps, same session rules, news never blocks, approved takes precedence.
 Run: python test_watch_lane.py"""
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def test_approved_takes_precedence_no_watch_duplicate():
     assert not [x for x in watch if x["symbol"] == approved[0]["symbol"] and x["side"] == approved[0]["side"]], out
 
 
-def test_watch_caps_session_and_news():
+def test_watch_caps_session_and_news_never_blocks():
     s, at = scanner_at_trigger()
     assert s.scan(at, Rules(), context={"watch_today": MAX_WATCH_PER_DAY}) == []   # daily cap
     s, at = scanner_at_trigger()
@@ -66,7 +66,12 @@ def test_watch_caps_session_and_news():
     s, at = scanner_at_trigger()
     news = [{"currency": "USD", "impact": "High", "title": "CPI",
              "event_time": at.isoformat()}]
-    assert s.scan(at, Rules(), context={"news_events": news}) == []                # news blackout
+    out = s.scan(at, Rules(), context={"news_events": news})                       # news never blocks watch
+    assert out and all(x["approved"] is False for x in out), out
+    assert "news" not in s.last_scan_stats["blocked"], s.last_scan_stats
+    s, at = scanner_at_trigger(approved_names={"trend_pullback"})
+    out = s.scan(at, Rules(), context={"news_events": news})                       # nor approved
+    assert any(x["approved"] for x in out), out
 
 
 def test_watch_cap_reason_counts_separately():

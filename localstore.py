@@ -33,7 +33,7 @@ class LocalStore:
         json.dump(state, open(os.path.join(self.dir, "gate_state.json"), "w"), indent=1)
 
     def news_events(self, now) -> list[dict]:
-        return []      # local mode has no calendar sync, so the news filter is idle
+        return []      # local mode has no calendar sync; news is info only and never blocks
 
     def approved_context(self, now) -> dict:
         rows = self._all()

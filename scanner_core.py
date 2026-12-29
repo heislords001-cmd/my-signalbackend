@@ -145,9 +145,9 @@ class Scanner:
              context: dict | None = None) -> list[dict]:
         """context (from worker): open_approved, approved_today, open_watch, watch_today,
         recent (with approved flag), news_events.
-        Approved lane: combos that cleared probation, session/news/dedupe/cap filtered.
+        Approved lane: combos that cleared probation, session/dedupe/cap filtered. News never blocks.
         Watch lane (default on, Emmanuel 2026-12-28): combos that have not cleared probation
-        publish as approved=False, source='watch', under the same session and news rules,
+        publish as approved=False, source='watch', under the same session rules (news never blocks),
         economic dedupe, cooldown and their own caps, so raw setups are visible and tracked
         to outcome without flooding. Approved takes precedence: a move that publishes
         approved never also publishes as watch, and watch never uses approved cap slots."""
@@ -200,11 +200,10 @@ class Scanner:
                             blocked("cooldown")
                             continue
                         approved = self.gate.publishable(sym, tf, name, bool(self.ratings.get((sym, tf, name), {}).get("ok")))
-                        news_hit = signal_gate.news_block(sym, now, ctx.get("news_events") or [])
-                        if news_hit:
-                            blocked("news")
-                            log.info("%s %s %s held back: high-impact news window (%s)", sym, tf, name, news_hit)
-                            continue
+                        news_hit = signal_gate.news_nearby(sym, now, ctx.get("news_events") or [])
+                        if news_hit:      # info only (Emmanuel, 2026-12-29): publish anyway
+                            log.info("%s %s %s publishing through high-impact news window (%s), news does not block",
+                                     sym, tf, name, news_hit)
                         self.last_sent[key] = df.index[-1]
                         rt = self.ratings.get((sym, tf, name), NOT_ENOUGH_DATA)
                         e = s.entry

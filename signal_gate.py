@@ -1,4 +1,5 @@
-"""Signal quality gate: probation, live suspension, portfolio caps, economic dedupe, session and news filters.
+"""Signal quality gate: probation, live suspension, portfolio caps, economic dedupe, session filter.
+News is info only (Emmanuel, 2026-12-29): it never blocks, delays or caps a signal.
 
 Pure logic, no network. worker.py persists the gate state as JSON in the existing settings table
 (data.signal_gate) online, or data/gate_state.json locally, so no schema change is needed.
@@ -13,7 +14,7 @@ from datetime import datetime, timedelta
 
 from config import (MAX_APPROVED_PER_DAY, MAX_OPEN_PER_PAIR, MAX_OPEN_USD_SAME_DIRECTION,
                     MAX_WATCH_OPEN_PER_PAIR, MAX_WATCH_OPEN_USD_SAME_DIRECTION, MAX_WATCH_PER_DAY,
-                    NEWS_AFTER_MIN, NEWS_BEFORE_MIN, PROBATION_PASSES, SIGNAL_SESSION_END_UTC,
+                    NEWS_INFO_AFTER_MIN, NEWS_INFO_BEFORE_MIN, PROBATION_PASSES, SIGNAL_SESSION_END_UTC,
                     SIGNAL_SESSION_START_UTC, SUSPEND_NET_R, SUSPEND_PF, SUSPEND_TRADES)
 
 # currencies each pair exposes; gold moves with USD news too
@@ -43,8 +44,9 @@ def in_session(now: datetime) -> bool:
     return SIGNAL_SESSION_START_UTC <= now.hour < SIGNAL_SESSION_END_UTC
 
 
-def news_block(symbol: str, now: datetime, events: list[dict]) -> str | None:
-    """Name of the high-impact event blocking this pair right now, or None.
+def news_nearby(symbol: str, now: datetime, events: list[dict]) -> str | None:
+    """Name of a high-impact event near this pair right now, or None. INFO ONLY:
+    the caller logs it and publishes anyway; news never blocks a signal.
     Events come from the news_events table (news_sync.py): currency, impact, event_time, title."""
     currencies = PAIR_CURRENCIES.get(symbol, ())
     for e in events or []:
@@ -59,7 +61,7 @@ def news_block(symbol: str, now: datetime, events: list[dict]) -> str | None:
             continue
         if at.tzinfo is None:
             at = at.replace(tzinfo=now.tzinfo)
-        if at - timedelta(minutes=NEWS_BEFORE_MIN) <= now <= at + timedelta(minutes=NEWS_AFTER_MIN):
+        if at - timedelta(minutes=NEWS_INFO_BEFORE_MIN) <= now <= at + timedelta(minutes=NEWS_INFO_AFTER_MIN):
             return str(e.get("title") or f"{cur} high-impact news")
     return None
 

@@ -101,7 +101,7 @@ class Db:
         try:
             return self._get("news_events", f"impact=eq.High&event_time=gte.{lo}&event_time=lte.{hi}&select=currency,impact,event_time,title")
         except Exception as e:
-            log.warning("news calendar not readable, news filter idle this cycle: %s", e)
+            log.warning("news calendar not readable, news info idle this cycle (signals unaffected): %s", e)
             return []
 
     def approved_context(self, now: datetime) -> dict:

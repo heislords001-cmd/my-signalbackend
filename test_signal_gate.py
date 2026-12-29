@@ -1,4 +1,4 @@
-"""Signal quality gate: probation, suspension, caps, dedupe, session and news filters.
+"""Signal quality gate: probation, suspension, caps, dedupe, session filter; news info only.
 Run: python3 test_signal_gate.py"""
 from __future__ import annotations
 
@@ -94,11 +94,11 @@ def test_session_and_news():
               {"currency": "EUR", "impact": "Medium", "title": "German data",
                "event_time": "2026-12-23T12:05:00+00:00"}]
     at = lambda h, m: datetime(2026, 12, 23, h, m, tzinfo=timezone.utc)
-    assert g.news_block("EURUSD", at(13, 5), events) == "Core PCE"       # 25 min before
-    assert g.news_block("XAUUSD", at(13, 40), events) == "Core PCE"      # gold follows USD news
-    assert g.news_block("EURUSD", at(13, 46), events) is None            # 16 min after: clear
-    assert g.news_block("EURUSD", at(12, 0), events) is None             # medium impact ignored
-    assert g.news_block("GBPUSD", at(12, 0), events) is None
+    assert g.news_nearby("EURUSD", at(13, 5), events) == "Core PCE"       # 25 min before
+    assert g.news_nearby("XAUUSD", at(13, 40), events) == "Core PCE"      # gold follows USD news
+    assert g.news_nearby("EURUSD", at(13, 46), events) is None            # 16 min after: clear
+    assert g.news_nearby("EURUSD", at(12, 0), events) is None             # medium impact ignored
+    assert g.news_nearby("GBPUSD", at(12, 0), events) is None
 
 
 if __name__ == "__main__":

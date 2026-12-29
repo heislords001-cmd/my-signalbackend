@@ -65,7 +65,7 @@ class Rules:
     adapt_min_trades: int = 8
 
 
-# --- signal quality gate (phase 1): probation, suspension, portfolio caps, session and news filters ---
+# --- signal quality gate (phase 1): probation, suspension, portfolio caps, session filter ---
 PROBATION_PASSES = 1                 # daily rating passes before a combo publishes as approved (Emmanuel, 2026-12-28)
 # backtest rating bar (moderate loosening, Emmanuel 2026-12-28: old bar 1.2/1.3/1.2/40 left 1-2 of 120 combos publishable)
 RATING_TRAIN_PF = 1.1                # min profit factor on the first 70% (trial)
@@ -80,13 +80,15 @@ MAX_OPEN_PER_PAIR = 1                # open approved signals per pair
 MAX_OPEN_USD_SAME_DIRECTION = 2      # open approved signals leaning the same way on USD (gold counts)
 SIGNAL_SESSION_START_UTC = 7         # approved signals publish 07:00-17:00 UTC only (liquid hours)
 SIGNAL_SESSION_END_UTC = 17
-NEWS_BEFORE_MIN = 30                 # no new signal this long before high-impact news for its currencies
-NEWS_AFTER_MIN = 15                  # or this long after it
+# News does NOT block signals (Emmanuel, 2026-12-29): high-impact events are info only,
+# logged when a signal publishes near one. No blackout in either lane.
+NEWS_INFO_BEFORE_MIN = 30            # info window only: note events this long before a release
+NEWS_INFO_AFTER_MIN = 15             # or this long after it; never blocks, delays or caps
 
 # --- untested watch lane (Emmanuel, 2026-12-28): raw setups from combos that have not
 # cleared probation, published clearly marked approved=False so quality can be judged,
 # with their own guardrails so ~142 raw session triggers/day cannot flood the site.
-# Same session and news rules as approved. Watch never counts toward approved caps and
+# Same session rules as approved; news never blocks either lane. Watch never counts toward approved caps and
 # never auto-trades. Toggle: WATCH_LANE=no in the scanner environment turns it off
 # (legacy SEND_UNAPPROVED=no also turns it off). Default is ON.
 MAX_WATCH_PER_DAY = 10               # watch signals per UTC day, all pairs
