@@ -67,19 +67,20 @@ class Rules:
 
 # --- signal quality gate (phase 1): probation, suspension, portfolio caps, session filter ---
 PROBATION_PASSES = 1                 # daily rating passes before a combo publishes as approved (Emmanuel, 2026-12-28)
-# backtest rating bar (moderate loosening, Emmanuel 2026-12-28: old bar 1.2/1.3/1.2/40 left 1-2 of 120 combos publishable)
-RATING_TRAIN_PF = 1.1                # min profit factor on the first 70% (trial)
+# backtest rating bar (Emmanuel 2026-12-29 package: train PF 1.05, exam/overall/stability kept;
+# audit: adds 4 near-miss combos, exam PF 1.27-1.43, cap/session were the real choke)
+RATING_TRAIN_PF = 1.05                # min profit factor on the first 70% (trial)
 RATING_TEST_PF = 1.15                # min profit factor on the last 30% (exam, data not tuned on)
 RATING_OVERALL_PF = 1.1              # min profit factor across the whole history
 RATING_MIN_TEST_TRADES = 25          # min trades in the exam half
 SUSPEND_TRADES = 10                  # live closed approved signals in the rolling suspension window
 SUSPEND_PF = 0.8                     # suspend below this live profit factor
 SUSPEND_NET_R = -5.0                 # or below this live net R over the window
-MAX_APPROVED_PER_DAY = 3             # approved signals per UTC day, all pairs
+MAX_APPROVED_PER_DAY = 5             # approved signals per UTC day, all pairs
 MAX_OPEN_PER_PAIR = 1                # open approved signals per pair
 MAX_OPEN_USD_SAME_DIRECTION = 2      # open approved signals leaning the same way on USD (gold counts)
-SIGNAL_SESSION_START_UTC = 7         # approved signals publish 07:00-17:00 UTC only (liquid hours)
-SIGNAL_SESSION_END_UTC = 17
+SIGNAL_SESSION_START_UTC = 7         # both lanes publish 07:00-21:00 UTC (Emmanuel 2026-12-29: evening widening)
+SIGNAL_SESSION_END_UTC = 21
 # News does NOT block signals (Emmanuel, 2026-12-29): high-impact events are info only,
 # logged when a signal publishes near one. No blackout in either lane.
 NEWS_INFO_BEFORE_MIN = 30            # info window only: note events this long before a release

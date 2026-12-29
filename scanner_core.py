@@ -161,7 +161,7 @@ class Scanner:
         if not market_open(now) or not (r.scan_start_utc <= now.hour < r.scan_end_utc):
             return out
         if not signal_gate.in_session(now):
-            return out                      # both lanes only in liquid hours, 07:00-17:00 UTC
+            return out                      # both lanes only in session hours, 07:00-21:00 UTC
         ts = pd.Timestamp(now).tz_localize("UTC") if pd.Timestamp(now).tzinfo is None else pd.Timestamp(now)
         for sym in PAIRS:
             if sym in r.pairs_off:

@@ -56,8 +56,8 @@ def test_usd_direction():
 
 
 def test_portfolio_caps():
-    assert g.cap_reason(cand(), [], 3) is not None                       # daily cap
-    assert g.cap_reason(cand(), [], 2) is None
+    assert g.cap_reason(cand(), [], 5) is not None                       # daily cap (Emmanuel 2026-12-29: 5/day)
+    assert g.cap_reason(cand(), [], 4) is None
     assert g.cap_reason(cand(), [cand()], 0) is not None                 # same pair already open
     assert g.cap_reason(cand(side="sell"), [cand()], 0) is not None      # opposite side blocked
     two_usd_short = [cand("GBPUSD", "buy"), cand("XAUUSD", "buy")]       # both short USD
@@ -86,7 +86,8 @@ def test_dedupe_same_move_highest_rated_wins():
 def test_session_and_news():
     assert g.in_session(datetime(2026, 12, 23, 7, 0, tzinfo=timezone.utc))
     assert g.in_session(datetime(2026, 12, 23, 16, 59, tzinfo=timezone.utc))
-    assert not g.in_session(datetime(2026, 12, 23, 17, 0, tzinfo=timezone.utc))
+    assert g.in_session(datetime(2026, 12, 23, 20, 59, tzinfo=timezone.utc))   # evening widening to 21:00 UTC
+    assert not g.in_session(datetime(2026, 12, 23, 21, 0, tzinfo=timezone.utc))
     assert not g.in_session(datetime(2026, 12, 23, 3, 0, tzinfo=timezone.utc))
     assert not g.in_session(datetime(2026, 12, 23, 21, 30, tzinfo=timezone.utc))   # rollover
     events = [{"currency": "USD", "impact": "High", "title": "Core PCE",

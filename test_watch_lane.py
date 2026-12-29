@@ -62,7 +62,7 @@ def test_watch_caps_session_and_news_never_blocks():
     ctx = {"open_watch": [{"symbol": "EURUSD", "side": opposite}]}
     assert s.scan(at, Rules(), context=ctx) == []                                  # 1 open per pair
     s, at = scanner_at_trigger()
-    assert s.scan(at + timedelta(hours=6), Rules()) == []                          # outside 07:00-17:00 UTC
+    assert s.scan(at + timedelta(hours=14), Rules()) == []                         # outside 07:00-21:00 UTC
     s, at = scanner_at_trigger()
     news = [{"currency": "USD", "impact": "High", "title": "CPI",
              "event_time": at.isoformat()}]

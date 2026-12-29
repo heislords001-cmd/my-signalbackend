@@ -97,10 +97,10 @@ def test_rating_gate():
     assert backtest.rate(*reversed(rigged(True)), 48, min_test=3)["grade"] == "B"   # approved but exam too short for the top grade
     df, sg = rigged(True, n=2400)
     assert backtest.rate(sg, df, 48, min_test=25)["grade"] == "A"              # long clean exam: top grade
-    # moderate rating bar (Emmanuel 2026-12-28): defaults are the loosened thresholds, in one config place
+    # rating bar (Emmanuel 2026-12-29 package): train PF 1.05, exam/overall/min kept, in one config place
     import config
     assert (config.RATING_TRAIN_PF, config.RATING_TEST_PF, config.RATING_OVERALL_PF,
-            config.RATING_MIN_TEST_TRADES) == (1.1, 1.15, 1.1, 25)
+            config.RATING_MIN_TEST_TRADES) == (1.05, 1.15, 1.1, 25)
     import inspect
     assert inspect.signature(backtest.rate).parameters["min_test"].default == 25
     df, sg = rigged(False)
@@ -120,7 +120,8 @@ def test_random_walk_is_never_approved():
                           index=pd.date_range("2026-03-02", periods=n, freq="5min", tz="UTC"))
         tr = trend_of(df, to_h1(df))
         approved += sum(backtest.rate(fn(df, tr), df, 48)["ok"] for fn in S.SIGNAL_FUNCS.values())
-    assert approved <= 1, approved
+    # train PF 1.05 (Emmanuel 2026-12-29 package) lets 2 of 60 random combos through; still rejects the rest
+    assert approved <= 2, approved
 
 
 def test_real_rating_runs():
