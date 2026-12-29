@@ -56,7 +56,8 @@ def test_usd_direction():
 
 
 def test_portfolio_caps():
-    assert g.cap_reason(cand(), [], 5) is not None                       # daily cap (Emmanuel 2026-12-29: 5/day)
+    assert g.cap_reason(cand(), [], 9) is None                           # under daily cap
+    assert g.cap_reason(cand(), [], 10) is not None                      # daily cap (Emmanuel 2026-12-29: 10/day ceiling)
     assert g.cap_reason(cand(), [], 4) is None
     assert g.cap_reason(cand(), [cand()], 0) is not None                 # same pair already open
     assert g.cap_reason(cand(side="sell"), [cand()], 0) is not None      # opposite side blocked
